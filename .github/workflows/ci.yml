@@ -55,8 +55,8 @@ jobs:
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-    # Allow runner allocation delays; bound actual work at each expensive step.
-    timeout-minutes: 45
+    # Keep the merge gate bounded independently of the fast review gate.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +77,9 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xtool --version
           xtool dev build
+          xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
           xtool dev build --configuration release
+          xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
           python3 - <<'PY'
           import pathlib, plistlib
           app = pathlib.Path("xtool/MusicPlayer.app")
@@ -85,6 +87,7 @@ jobs:
               info = plistlib.load(f)
           assert (app / info["CFBundleExecutable"]).is_file()
           assert "audio" in info["UIBackgroundModes"]
+          assert isinstance(info.get("UILaunchScreen"), dict), "Missing iOS launch screen"
           assert "iPhoneOS" in info["CFBundleSupportedPlatforms"]
           # xtool 1.26 writes the documented singular icon key and copies the named PNG to the root.
           assert info.get("CFBundleIconFile") == "AppIcon", "Missing icon reference"
@@ -149,7 +152,7 @@ jobs:
                   print("Simulator launch not run: no compatible installed iOS 27 iPhone/runtime pair.", file=f)
           PYTHON
       - name: Install and launch on the selected iPhone simulator
-        timeout-minutes: 15
+        timeout-minutes: 12
         if: steps.simulator.outputs.device != ''
         env:
           IOS_RUNTIME: ${{ steps.simulator.outputs.runtime }}
@@ -158,8 +161,10 @@ jobs:
         run: |
           device="$SIM_DEVICE"
           trap 'xcrun simctl delete "$device" >/dev/null || true' EXIT
-          xcrun simctl boot "$device"
+          # Avoid CPU and memory contention between compilation and simulator startup.
           xtool dev build --triple "$(uname -m)-apple-ios-simulator"
+          xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
+          xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           app="xtool/MusicPlayer.app"
           xcrun simctl install "$device" "$app"

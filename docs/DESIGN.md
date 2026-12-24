@@ -17,6 +17,8 @@ On iOS 26.1 and later, SwiftUI owns the floating tab bar, dedicated search tab a
 
 Library keeps the saved sort preference, uses artwork-first adaptive album tiles with a list at accessibility text sizes, and keeps artist and album identities consistent with grouped search results. Search debounces input and sorts a cancellable immutable track snapshot off the UI actor; only a result matching the current query and catalog is rendered. Playlists expose favorites, recents and history without duplicating catalog state. Now Playing is a focused artwork and transport surface; queue and audio properties are presented separately. Queue edits still use stable occurrence IDs and the complete native reorder list, even when the reading view distinguishes the current item and upcoming items. Audio properties and output route controls remain factual and unchanged.
 
+The app declares the system launch screen in its bundle configuration, as required by the iOS 27 SDK. Apple-runner verification records the device and simulator executable build versions to distinguish runtime availability from the SDK actually recorded in the Mach-O executable.
+
 The simulator smoke captures empty and populated library previews in light and dark appearance using only a disposable silent fixture and paused checkpoint. These are inspectable UI previews, not automated visual comparison or device accessibility/audio verification.
 
 ## Storage and invariants

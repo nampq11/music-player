@@ -10,6 +10,7 @@ def main() -> None:
     with (ROOT / "Info.plist").open("rb") as stream:
         plist = plistlib.load(stream)
     assert "audio" in plist["UIBackgroundModes"], "Background audio mode is missing"
+    assert isinstance(plist.get("UILaunchScreen"), dict), "iOS launch screen configuration is missing"
 
     config = (ROOT / "xtool.yml").read_text()
     for key in ("version: 1", "bundleID:", "product: MusicPlayer", "infoPath: Info.plist"):

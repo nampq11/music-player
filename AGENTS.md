@@ -18,6 +18,7 @@
 
 ## Verification
 
+- Start code review when the independent `portable` CI job passes; do not wait for the Apple runner to review code. Before merging, require both `portable` and `ios` checks to pass for the exact revision. A pending, canceled or skipped check is not a successful merge gate.
 - Stage new Swift files, then format before committing: `git ls-files -z '*.swift' | xargs -0 -r swift format -i`.
 - Require clean formatting: `git ls-files -z '*.swift' | xargs -0 -r swift format lint --strict`.
 - Run `swiftlint lint --strict --no-cache` with SwiftLint 0.65.1; see [tool setup](README.md#swift-code-quality). Do not introduce broad rule suppressions or behavior-changing automatic fixes.
