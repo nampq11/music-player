@@ -37,9 +37,7 @@ struct PlaybackQueueView: View {
                         .moveActions(index: index, count: entries.count, move: playback.moveQueue(fromOffsets:toOffset:))
                     }
                     .onMove(perform: playback.moveQueue(fromOffsets:toOffset:))
-                    .onDelete { offsets in
-                        for id in offsets.map({ entries[$0].id }) { playback.removeEntry(id) }
-                    }
+                    .onDelete { offsets in playback.removeEntries(offsets.map { entries[$0].id }) }
                 }
                 .listStyle(.plain)
             }

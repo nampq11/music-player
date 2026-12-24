@@ -78,10 +78,11 @@ final class PlaybackService {
         checkpointQueueChange(loadPlaying: wasEmpty ? false : nil)
     }
 
-    func removeEntry(_ id: UUID) {
+    // One call is one checkpoint and one item load, so pass a whole multi-selection together.
+    func removeEntries(_ ids: [UUID]) {
         let old = queue.currentEntryID
         let count = queue.entries.count
-        queue.removeEntry(id)
+        for id in ids { queue.removeEntry(id) }
         guard queue.entries.count != count else { return }
         checkpointQueueChange(loadPlaying: old != queue.currentEntryID ? playbackRequested : nil)
     }
