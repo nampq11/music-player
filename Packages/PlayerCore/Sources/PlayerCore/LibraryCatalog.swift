@@ -57,7 +57,8 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
               Set(playlists.map(\.id)).count == playlists.count,
               playlists.allSatisfy({ playlist in
                   Self.normalizedName(playlist.name) == playlist.name && !playlist.name.isEmpty &&
-                  playlist.name.count <= 100 && Set(playlist.trackIDs).count == playlist.trackIDs.count &&
+                  playlist.name.count <= 100 && playlist.name.rangeOfCharacter(from: .controlCharacters) == nil &&
+                  Set(playlist.trackIDs).count == playlist.trackIDs.count &&
                   Set(playlist.trackIDs).isSubset(of: ids)
               }),
               Set(playlists.map { Self.nameKey($0.name) }).count == playlists.count,
@@ -145,7 +146,12 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     private static func validTrack(_ track: Track) -> Bool {
-        track.hasOwnedFileName && track.duration.isFinite && track.duration > 0 && track.byteCount >= 0
+        track.hasOwnedFileName && track.duration.isFinite && track.duration > 0 && track.byteCount >= 0 &&
+            (track.sampleRate.map { $0.isFinite && $0 > 0 } ?? true) &&
+            (track.channels.map { $0 > 0 } ?? true) && (track.bitDepth.map { $0 > 0 } ?? true) &&
+            (track.contentHash.map { hash in
+                hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            } ?? true)
     }
 
     private static func normalizedName(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }

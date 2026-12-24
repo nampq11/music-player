@@ -63,7 +63,14 @@ public struct LibraryStorage: Sendable {
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CatalogError.invalidIndex }
         let destination = music.appendingPathComponent("\(id.uuidString).\(fileExtension)")
-        try FileManager.default.copyItem(at: source, to: destination)
+        // A provider may fail after writing part of a large file. Own a unique staging
+        // directory before copying so cleanup never touches an existing destination.
+        let staging = music.appendingPathComponent(".import-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let stagedFile = staging.appendingPathComponent("original")
+        try FileManager.default.copyItem(at: source, to: stagedFile)
+        try FileManager.default.moveItem(at: stagedFile, to: destination)
         return destination
     }
 }

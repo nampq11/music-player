@@ -23,9 +23,9 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
 
 @Test func identityIsContentBasedNotTitleBasedAndLegacyDuplicatesRemainReadable() throws {
     var catalog = LibraryCatalog()
-    let a = fixture("Same title", hash: "digest-a")
-    let b = fixture("Different name", hash: "digest-a")
-    let c = fixture("Same title", hash: "digest-c")
+    let a = fixture("Same title", hash: String(repeating: "a", count: 64))
+    let b = fixture("Different name", hash: String(repeating: "a", count: 64))
+    let c = fixture("Same title", hash: String(repeating: "c", count: 64))
     try catalog.insert(a)
     #expect(throws: CatalogError.duplicateTrack) { try catalog.insert(b) }
     try catalog.insert(c)

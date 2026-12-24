@@ -10,6 +10,7 @@ final class LibraryStore {
     private(set) var isImporting = false
     var errorMessage: String?
 
+    var isAvailable: Bool { storage != nil }
     var tracks: [Track] { catalog.tracks }
     var playlists: [Playlist] { catalog.playlists }
     var favoriteIDs: Set<UUID> { catalog.favoriteIDs }
@@ -31,13 +32,19 @@ final class LibraryStore {
     }
 
     func fileURL(for track: Track) -> URL? {
-        guard tracks.contains(where: { $0.id == track.id }) else { return nil }
-        return storage?.audioURL(for: track)
+        guard let stored = tracks.first(where: { $0.id == track.id }),
+              let url = storage?.audioURL(for: stored) else { return nil }
+        return regularFile(url)
     }
 
     func artworkURL(for track: Track) -> URL? {
-        guard track.artworkAvailable == true else { return nil }
-        return storage?.artworkURL(for: track.id)
+        guard track.artworkAvailable == true, let url = storage?.artworkURL(for: track.id) else { return nil }
+        return regularFile(url)
+    }
+
+    private func regularFile(_ url: URL) -> URL? {
+        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        return values?.isRegularFile == true && values?.isSymbolicLink != true ? url : nil
     }
 
     func importFiles(_ urls: [URL]) async {

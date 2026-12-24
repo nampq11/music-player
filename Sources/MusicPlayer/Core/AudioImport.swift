@@ -85,7 +85,10 @@ enum AudioImport {
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinatorError) { readable in
             result = Result { try storage.copyOriginal(at: readable, to: id, fileExtension: ext) }
         }
-        if let coordinatorError { throw coordinatorError }
+        if let coordinatorError {
+            if case .success(let ownedCopy) = result { try? FileManager.default.removeItem(at: ownedCopy) }
+            throw coordinatorError
+        }
         guard let result else { throw Failure.providerUnavailable }
         return try result.get()
     }
