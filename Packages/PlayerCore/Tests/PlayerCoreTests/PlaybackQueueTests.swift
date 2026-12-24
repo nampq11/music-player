@@ -293,6 +293,44 @@ private func track(_ title: String) -> Track {
     #expect(restored.queue.entries == queue.entries)
 }
 
+@Test func damagedSnapshotsStartEmptyAndAreReplacedWhileUnknownVersionsAreRefused() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = PlaybackCheckpointStore(directory: directory)
+    let snapshot = directory.appendingPathComponent("playback.json")
+    let a = track("A"), b = track("B")
+    var queue = PlaybackQueue()
+    queue.enqueue(a)
+    _ = try store.saveQueue(queue, position: 5)
+    let saved = try Data(contentsOf: snapshot)
+    let json = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+    func altered(_ field: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: json.merging(field) { _, new in new })
+    }
+    // Damaged bytes of this version carry nothing to protect: one bad byte must not disable
+    // checkpointing on this or any later launch.
+    let dangling = try altered(["selected": UUID().uuidString])
+    for damaged in [Data(saved.prefix(12)), Data("broken".utf8), dangling] {
+        try damaged.write(to: snapshot)
+        #expect(try store.restore(using: [a]) == nil)
+        var replacement = PlaybackQueue()
+        replacement.enqueue(b)
+        let generation = try store.saveQueue(replacement, position: 0)
+        let restored = try #require(try store.restore(using: [a, b]))
+        #expect(restored.queue.entries == replacement.entries && restored.generation == generation)
+    }
+
+    // A snapshot written by another version is refused and left for that version,
+    // including a body this version cannot decode.
+    let unfamiliar = try altered(["version": 9, "seconds": "later"])
+    for other in [try altered(["version": 9]), unfamiliar] {
+        try other.write(to: snapshot)
+        #expect(throws: CatalogError.unknownVersion) { try store.restore(using: [a]) }
+        #expect(try Data(contentsOf: snapshot) == other)
+    }
+}
+
 @Test func checkpointsRequireRegularFilesAndBoundOptionalProgress() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let files = FileManager.default

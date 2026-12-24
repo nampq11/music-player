@@ -56,7 +56,7 @@ final class PlaybackService {
             }
             checkpointStore = store
         } catch {
-            // Do not overwrite a corrupt or temporarily unreadable checkpoint.
+            // Leave another version's or a temporarily unreadable checkpoint untouched.
             errorMessage = "Playback state could not be opened. You can still play your library."
         }
     }

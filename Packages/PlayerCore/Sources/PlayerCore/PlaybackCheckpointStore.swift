@@ -14,19 +14,32 @@ public struct PlaybackCheckpointStore: Sendable {
     public func restore(using tracks: [Track]) throws
         -> (queue: PlaybackQueue, position: Double, generation: UUID?, requiresSnapshot: Bool)? {
         let decoder = JSONDecoder()
-        let bookmark: PlaybackBookmark
+        let bytes: Data
         do {
             let values = try snapshot.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
             guard values.isSymbolicLink != true, values.isRegularFile == true else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            bookmark = try decoder.decode(PlaybackBookmark.self, from: Data(contentsOf: snapshot))
+            bytes = try Data(contentsOf: snapshot)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return nil
         }
-        let savedProgress = readProgress(using: decoder)
-        let saved = try bookmark.restore(using: tracks, progress: savedProgress)
-        return (saved.queue, saved.position, bookmark.generation, saved.requiresSnapshot)
+        // Another version's snapshot is left for that version, whatever else it contains.
+        if let declared = try? decoder.decode(SnapshotVersion.self, from: bytes),
+           declared.version != PlaybackBookmark.currentVersion {
+            throw CatalogError.unknownVersion
+        }
+        // Readable bytes of this version that fail to decode or validate are damaged, not unreadable:
+        // start empty and let the next queue change replace them.
+        do {
+            let bookmark = try decoder.decode(PlaybackBookmark.self, from: bytes)
+            let saved = try bookmark.restore(using: tracks, progress: readProgress(using: decoder))
+            return (saved.queue, saved.position, bookmark.generation, saved.requiresSnapshot)
+        } catch is DecodingError {
+            return nil
+        } catch let error as CocoaError where error.code == .fileReadCorruptFile {
+            return nil
+        }
     }
 
     private func readProgress(using decoder: JSONDecoder) -> PlaybackProgress? {
@@ -48,4 +61,10 @@ public struct PlaybackCheckpointStore: Sendable {
         let checkpoint = PlaybackProgress(generation: generation, entryID: entryID, seconds: position)
         try JSONEncoder().encode(checkpoint).write(to: progress, options: .atomic)
     }
+}
+
+/// Read before the rest of a snapshot, so another version is recognized even when its body
+/// cannot be decoded here.
+private struct SnapshotVersion: Decodable {
+    let version: Int
 }

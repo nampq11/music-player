@@ -152,6 +152,8 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
         let trackID: UUID
     }
 
+    // The store refuses a snapshot that declares another version before reading the rest of it.
+    static let currentVersion = 1
     private let version: Int
     // A missing generation denotes a valid checkpoint from the previous format.
     public let generation: UUID?
@@ -162,7 +164,7 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
     private let seconds: Double
 
     public init(queue: PlaybackQueue, position: Double, generation: UUID = UUID()) {
-        version = 1
+        version = Self.currentVersion
         self.generation = generation
         entries = queue.entries.map { Reference(id: $0.id, trackID: $0.track.id) }
         selected = queue.currentEntryID
@@ -174,7 +176,8 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
     public func restore(using tracks: [Track], progress: PlaybackProgress? = nil) throws
         -> (queue: PlaybackQueue, position: Double, requiresSnapshot: Bool) {
         let ids = Set(entries.map(\.id))
-        guard version == 1, ids.count == entries.count, seconds.isFinite, seconds >= 0,
+        guard version == Self.currentVersion else { throw CatalogError.unknownVersion }
+        guard ids.count == entries.count, seconds.isFinite, seconds >= 0,
               (selected.map(ids.contains) ?? entries.isEmpty),
               originalOrder.map({ $0.count == ids.count && Set($0) == ids }) ?? true
         else { throw CocoaError(.fileReadCorruptFile) }
