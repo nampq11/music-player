@@ -53,6 +53,7 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xtool --version
           xtool dev build
+          xtool dev build --configuration release
           python3 - <<'PY'
           import pathlib, plistlib
           app = pathlib.Path("xtool/MusicPlayer.app")
