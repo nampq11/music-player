@@ -1,5 +1,7 @@
 .build/
 .swiftpm/
+.bsp/xtool.json
+.sourcekit-lsp/config.json
 xtool/
 DerivedData/
 *.ipa
@@ -9,3 +11,20 @@ DerivedData/
 .env
 .env.*
 .DS_Store
+
+# Local audio, Apple SDK downloads, and signing material
+*.xip
+*.sdk
+*.pfx
+*.cer
+*.pem
+*.wav
+*.wave
+*.flac
+*.mp3
+*.m4a
+*.aac
+*.alac
+*.aif
+*.aiff
+*.caf

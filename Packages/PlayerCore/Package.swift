@@ -9,6 +9,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "PlayerCore"),
-        .testTarget(name: "PlayerCoreTests", dependencies: ["PlayerCore"])
+        .testTarget(name: "PlayerCoreTests", dependencies: ["PlayerCore"]),
     ]
 )

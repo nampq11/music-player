@@ -1,0 +1,173 @@
+import Foundation
+
+public struct Playlist: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public fileprivate(set) var name: String
+    public fileprivate(set) var trackIDs: [UUID]
+}
+
+public struct PlayEvent: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let trackID: UUID
+    public let date: Date
+}
+
+public enum CatalogError: LocalizedError, Equatable {
+    case invalidIndex, unknownVersion, invalidName, duplicateName, duplicateTrack, notFound
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidIndex: "The library contains invalid or conflicting records. The index was not changed."
+        case .unknownVersion: "This library was saved by an unsupported version. The index was not changed."
+        case .invalidName: "Enter a playlist name of 1 to 100 characters."
+        case .duplicateName: "A playlist with this name already exists."
+        case .duplicateTrack: "This file is already in the library."
+        case .notFound: "This item is no longer in the library."
+        }
+    }
+}
+
+/// One durable catalog makes removing a track and all personal references a single index write.
+public struct LibraryCatalog: Codable, Equatable, Sendable {
+    public private(set) var tracks: [Track] = []
+    public private(set) var playlists: [Playlist] = []
+    public private(set) var favoriteIDs: Set<UUID> = []
+    public private(set) var history: [PlayEvent] = []
+    public static let historyLimit = 500
+    private let version = 1
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey { case version, tracks, playlists, favoriteIDs, history }
+
+    public init(from decoder: Decoder) throws {
+        if let fields = try? decoder.container(keyedBy: CodingKeys.self) {
+            guard try fields.decode(Int.self, forKey: .version) == 1 else { throw CatalogError.unknownVersion }
+            tracks = try fields.decode([Track].self, forKey: .tracks)
+            playlists = try fields.decode([Playlist].self, forKey: .playlists)
+            favoriteIDs = try fields.decode(Set<UUID>.self, forKey: .favoriteIDs)
+            history = try fields.decode([PlayEvent].self, forKey: .history)
+        } else {
+            tracks = try decoder.singleValueContainer().decode([Track].self).map(\.migratedFromLegacyArray)
+        }
+        let ids = Set(tracks.map(\.id))
+        guard ids.count == tracks.count, tracks.allSatisfy(Self.validTrack),
+            Set(tracks.map { $0.fileName.lowercased() }).count == tracks.count,
+            favoriteIDs.isSubset(of: ids),
+            Set(playlists.map(\.id)).count == playlists.count,
+            playlists.allSatisfy({ playlist in
+                Self.isValidName(playlist.name) && Set(playlist.trackIDs).count == playlist.trackIDs.count
+                    && Set(playlist.trackIDs).isSubset(of: ids)
+            }),
+            Set(playlists.map { Self.nameKey($0.name) }).count == playlists.count,
+            history.count <= Self.historyLimit, Set(history.map(\.id)).count == history.count,
+            history.allSatisfy({ ids.contains($0.trackID) && $0.date.timeIntervalSinceReferenceDate.isFinite })
+        else { throw CatalogError.invalidIndex }
+    }
+
+    public var recentlyPlayed: [Track] {
+        let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+        var seen = Set<UUID>()
+        return history.compactMap { seen.insert($0.trackID).inserted ? byID[$0.trackID] : nil }
+    }
+
+    public mutating func insert(_ track: Track) throws {
+        guard Self.validTrack(track), !tracks.contains(where: { $0.id == track.id }) else {
+            throw CatalogError.invalidIndex
+        }
+        if let hash = track.contentHash, tracks.contains(where: { $0.contentHash == hash }) {
+            throw CatalogError.duplicateTrack
+        }
+        tracks.append(track)
+    }
+
+    public mutating func remove(_ trackID: UUID) throws {
+        guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { throw CatalogError.notFound }
+        tracks.remove(at: index)
+        favoriteIDs.remove(trackID)
+        history.removeAll { $0.trackID == trackID }
+        for index in playlists.indices { playlists[index].trackIDs.removeAll { $0 == trackID } }
+    }
+
+    public mutating func toggleFavorite(_ trackID: UUID) throws {
+        guard tracks.contains(where: { $0.id == trackID }) else { throw CatalogError.notFound }
+        if !favoriteIDs.insert(trackID).inserted { favoriteIDs.remove(trackID) }
+    }
+
+    public mutating func recordPlay(_ trackID: UUID, on date: Date = Date()) {
+        guard tracks.contains(where: { $0.id == trackID }), date.timeIntervalSinceReferenceDate.isFinite else { return }
+        history.insert(PlayEvent(id: UUID(), trackID: trackID, date: date), at: 0)
+        if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
+    }
+
+    public mutating func clearHistory() { history.removeAll() }
+
+    public mutating func createPlaylist(named name: String) throws {
+        let name = try acceptedName(name, excluding: nil)
+        playlists.append(Playlist(id: UUID(), name: name, trackIDs: []))
+    }
+
+    public mutating func renamePlaylist(_ id: UUID, to name: String) throws {
+        let i = try playlistIndex(id)
+        playlists[i].name = try acceptedName(name, excluding: id)
+    }
+
+    public mutating func deletePlaylist(_ id: UUID) throws {
+        let i = try playlistIndex(id)
+        playlists.remove(at: i)
+    }
+
+    public mutating func addTrack(_ trackID: UUID, to playlistID: UUID) throws {
+        guard tracks.contains(where: { $0.id == trackID }) else { throw CatalogError.notFound }
+        let i = try playlistIndex(playlistID)
+        if !playlists[i].trackIDs.contains(trackID) { playlists[i].trackIDs.append(trackID) }
+    }
+
+    public mutating func removeTrack(_ trackID: UUID, from playlistID: UUID) throws {
+        let i = try playlistIndex(playlistID)
+        playlists[i].trackIDs.removeAll { $0 == trackID }
+    }
+
+    public mutating func moveTracks(in playlistID: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int)
+        throws
+    {
+        let i = try playlistIndex(playlistID)
+        playlists[i].trackIDs = playlists[i].trackIDs.moved(fromOffsets: offsets, toOffset: destination)
+    }
+
+    private func playlistIndex(_ id: UUID) throws -> Int {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { throw CatalogError.notFound }
+        return i
+    }
+
+    private static func validTrack(_ track: Track) -> Bool {
+        track.hasOwnedFileName && track.duration.isFinite && track.duration > 0 && track.byteCount >= 0
+            && (track.sampleRate.map { $0.isFinite && $0 > 0 } ?? true) && (track.channels.map { $0 > 0 } ?? true)
+            && (track.bitDepth.map { $0 > 0 } ?? true)
+            && (track.contentHash.map { hash in
+                hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            } ?? true)
+    }
+
+    private static func normalizedName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func nameKey(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    private func acceptedName(_ proposed: String, excluding id: UUID?) throws -> String {
+        let name = Self.normalizedName(proposed)
+        guard Self.isValidName(name) else { throw CatalogError.invalidName }
+        guard !playlists.contains(where: { $0.id != id && Self.nameKey($0.name) == Self.nameKey(name) })
+        else { throw CatalogError.duplicateName }
+        return name
+    }
+
+    /// A valid name is trimmed, 1 to 100 characters long and contains no control characters.
+    private static func isValidName(_ name: String) -> Bool {
+        normalizedName(name) == name && !name.isEmpty && name.count <= 100
+            && name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+}

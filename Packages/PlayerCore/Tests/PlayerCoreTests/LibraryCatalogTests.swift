@@ -1,0 +1,204 @@
+import Foundation
+import Testing
+
+@testable import PlayerCore
+
+private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
+    let id = UUID()
+    return Track(
+        id: id, fileName: "\(id).wav", title: title, artist: "Artist", album: "Album",
+        duration: 5, format: "WAV", byteCount: 4, contentHash: hash)
+}
+
+@Test func legacyArrayLoadsWithoutRewritingAndVersionedRoundTripPreservesReferences() throws {
+    let a = fixture("A")
+    let legacy = try JSONEncoder().encode([a])
+    var catalog = try JSONDecoder().decode(LibraryCatalog.self, from: legacy)
+    #expect(catalog.tracks == [a])
+    #expect(catalog.playlists.isEmpty)
+    try catalog.createPlaylist(named: "Road trip")
+    try catalog.addTrack(a.id, to: catalog.playlists[0].id)
+    try catalog.toggleFavorite(a.id)
+    catalog.recordPlay(a.id)
+    #expect(try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(catalog)) == catalog)
+}
+
+@Test func identityIsContentBasedNotTitleBasedAndLegacyDuplicatesRemainReadable() throws {
+    var catalog = LibraryCatalog()
+    let a = fixture("Same title", hash: String(repeating: "a", count: 64))
+    let b = fixture("Different name", hash: String(repeating: "a", count: 64))
+    let c = fixture("Same title", hash: String(repeating: "c", count: 64))
+    try catalog.insert(a)
+    #expect(throws: CatalogError.duplicateTrack) { try catalog.insert(b) }
+    try catalog.insert(c)
+    #expect(catalog.tracks == [a, c])
+    let legacy = try JSONEncoder().encode([fixture(), fixture()])
+    #expect(try JSONDecoder().decode(LibraryCatalog.self, from: legacy).tracks.count == 2)
+}
+
+@Test func playlistNamesMembershipAndOrderAreStable() throws {
+    var catalog = LibraryCatalog()
+    #expect(throws: CatalogError.invalidName) { try catalog.createPlaylist(named: " \n") }
+    try catalog.createPlaylist(named: "  Road  ")
+    #expect(throws: CatalogError.duplicateName) { try catalog.createPlaylist(named: "ROAD") }
+    let id = try #require(catalog.playlists.first?.id)
+    try catalog.renamePlaylist(id, to: "Drive")
+    let songs = [fixture("First"), fixture("Second"), fixture("Third"), fixture("Fourth")]
+    for song in songs {
+        try catalog.insert(song)
+        try catalog.addTrack(song.id, to: id)
+    }
+    try catalog.addTrack(songs[0].id, to: id)
+    try catalog.moveTracks(in: id, fromOffsets: IndexSet([0, 2]), toOffset: 4)
+    #expect(catalog.playlists.first?.trackIDs == [songs[1].id, songs[3].id, songs[0].id, songs[2].id])
+    try catalog.moveTracks(in: id, fromOffsets: IndexSet(integer: 100), toOffset: 0)
+    #expect(catalog.playlists.first?.trackIDs.count == 4)
+    try catalog.removeTrack(songs[2].id, from: id)
+    try catalog.deletePlaylist(id)
+    #expect(catalog.playlists.isEmpty)
+    #expect(catalog.tracks == songs)
+}
+
+@Test func deletionCascadesAndHistoryRetainsRepeatedPlaysSeparatelyFromRecents() throws {
+    var catalog = LibraryCatalog()
+    let a = fixture("A")
+    let b = fixture("B")
+    for song in [a, b] { try catalog.insert(song) }
+    try catalog.createPlaylist(named: "Favorites for the road")
+    let playlist = catalog.playlists[0].id
+    try catalog.toggleFavorite(a.id)
+    try catalog.addTrack(a.id, to: playlist)
+    try catalog.addTrack(b.id, to: playlist)
+    for song in [a, b, a] { catalog.recordPlay(song.id) }
+    #expect(catalog.history.map(\.trackID) == [a.id, b.id, a.id])
+    #expect(catalog.recentlyPlayed == [a, b])
+    try catalog.remove(a.id)
+    #expect(catalog.favoriteIDs.isEmpty)
+    #expect(catalog.history.map(\.trackID) == [b.id])
+    #expect(catalog.playlists[0].trackIDs == [b.id])
+    #expect(catalog.tracks == [b])
+    for _ in 0...LibraryCatalog.historyLimit { catalog.recordPlay(b.id) }
+    #expect(catalog.history.count == LibraryCatalog.historyLimit)
+    catalog.clearHistory()
+    #expect(catalog.recentlyPlayed.isEmpty)
+}
+
+@Test func rejectsUnsafeLegacyRecordsAndUnknownOrDanglingCatalogs() throws {
+    let song = fixture()
+    let bad = Track(
+        id: song.id, fileName: "../private.wav", title: "X", artist: "Y", album: "Z",
+        duration: 5, format: "WAV", byteCount: 4)
+    let foreign = Track(
+        id: song.id, fileName: "\(UUID()).wav", title: "X", artist: "Y", album: "Z",
+        duration: 5, format: "WAV", byteCount: 4)
+    for tracks in [[bad], [foreign], [song, song]] {
+        #expect(throws: CatalogError.invalidIndex) {
+            try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(tracks))
+        }
+    }
+    #expect(throws: CatalogError.unknownVersion) {
+        try JSONDecoder().decode(LibraryCatalog.self, from: Data(#"{"version":99}"#.utf8))
+    }
+    let dangling =
+        #"{"version":1,"tracks":[],"playlists":[],"favoriteIDs":["00000000-0000-0000-0000-000000000000"],"history":[]}"#
+    #expect(throws: CatalogError.invalidIndex) {
+        try JSONDecoder().decode(LibraryCatalog.self, from: Data(dangling.utf8))
+    }
+}
+
+@Test func storageCopiesOriginalBytesAtomicallyWritesIndexAndDeletesOnlyOwnedCopies() throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let store = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let source = tmp.appendingPathComponent("input.wav")
+    let bytes = Data([0, 0, 0, 0])
+    try bytes.write(to: source)
+    let song = fixture()
+    let copy = try store.copyOriginal(at: source, to: song.id, fileExtension: "wav")
+    #expect(copy == store.audioURL(for: song))
+    #expect(try Data(contentsOf: copy) == bytes)
+    #expect(throws: (any Error).self) { try store.copyOriginal(at: source, to: song.id, fileExtension: "wav") }
+    var catalog = try store.load()
+    try catalog.insert(song)
+    try store.save(catalog)
+    #expect(try store.load() == catalog)
+    let unrelated = store.music.appendingPathComponent("unrelated.wav")
+    try bytes.write(to: unrelated)
+    try catalog.remove(song.id)
+    try store.save(catalog)
+    try store.discard(song)
+    #expect(!FileManager.default.fileExists(atPath: copy.path))
+    #expect(try Data(contentsOf: source) == bytes)
+    #expect(try Data(contentsOf: unrelated) == bytes)
+    #expect(try store.load().tracks.isEmpty)
+}
+
+@Test func corruptIndexAndSymlinkedSourcesAreNotSilentlyAccepted() throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let files = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let original = Data("not-a-catalog".utf8)
+    try original.write(to: files.index)
+    #expect(throws: (any Error).self) { try files.load() }
+    #expect(try Data(contentsOf: files.index) == original)
+    let link = tmp.appendingPathComponent("input.wav")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: files.index)
+    #expect(throws: CatalogError.invalidIndex) { try files.copyOriginal(at: link, to: UUID(), fileExtension: "wav") }
+    #expect(try Data(contentsOf: files.index) == original)
+}
+
+@Test func legacyZeroSampleRateIsUnknownButVersionedInvalidPropertiesStillFailClosed() throws {
+    let a = fixture("No reported rate")
+    let b = fixture("Known rate")
+    func original(_ track: Track, rate: Double) -> [String: Any] {
+        [
+            "id": track.id.uuidString, "fileName": track.fileName, "title": track.title,
+            "artist": track.artist, "album": track.album, "duration": track.duration,
+            "format": track.format, "byteCount": track.byteCount, "sampleRate": rate,
+        ]
+    }
+    let raw = [original(a, rate: 0), original(b, rate: 44_100)]
+    let old = try JSONSerialization.data(withJSONObject: raw)
+    let catalog = try JSONDecoder().decode(LibraryCatalog.self, from: old)
+    #expect(catalog.tracks.map(\.id) == [a.id, b.id])
+    #expect(catalog.tracks[0].sampleRate == nil)
+    #expect(catalog.tracks[1].sampleRate == 44_100)
+    let fields: [String: Any] = ["version": 1, "tracks": raw, "playlists": [], "favoriteIDs": [], "history": []]
+    let versioned = try JSONSerialization.data(withJSONObject: fields)
+    #expect(throws: CatalogError.invalidIndex) { try JSONDecoder().decode(LibraryCatalog.self, from: versioned) }
+}
+
+@Test func aReplacedManagedFileCannotReadOrDeleteASymlinkTarget() throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let files = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let song = fixture()
+    let original = tmp.appendingPathComponent("original")
+    let bytes = Data([0, 1, 2, 3])
+    try bytes.write(to: original)
+    let managed = try #require(files.audioURL(for: song))
+    try FileManager.default.createSymbolicLink(at: managed, withDestinationURL: original)
+    #expect(files.readableAudioURL(for: song) == nil)
+    #expect(throws: CatalogError.invalidIndex) { try files.discard(song) }
+    #expect(try Data(contentsOf: original) == bytes)
+}
+
+@Test func artworkIsReadBackOnlyFromBoundedRegularFiles() throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let files = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let image = files.artworkURL(for: fixture().id)
+    #expect(LibraryStorage.artworkData(at: image) == nil)
+    let bytes = Data([1, 2, 3])
+    try bytes.write(to: image)
+    #expect(LibraryStorage.artworkData(at: image, maxBytes: 3) == bytes)
+    #expect(LibraryStorage.artworkData(at: image, maxBytes: 2) == nil)
+    let original = tmp.appendingPathComponent("original")
+    try Data([4, 5]).write(to: original)
+    try FileManager.default.removeItem(at: image)
+    try FileManager.default.createSymbolicLink(at: image, withDestinationURL: original)
+    #expect(LibraryStorage.artworkData(at: image) == nil)
+    try FileManager.default.removeItem(at: image)
+    try FileManager.default.createDirectory(at: image, withIntermediateDirectories: false)
+    #expect(LibraryStorage.artworkData(at: image) == nil)
+}
