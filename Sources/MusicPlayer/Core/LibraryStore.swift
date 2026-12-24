@@ -1,5 +1,3 @@
-import AVFoundation
-import CoreMedia
 import Foundation
 import Observation
 import PlayerCore
@@ -7,156 +5,114 @@ import PlayerCore
 @MainActor
 @Observable
 final class LibraryStore {
-    private(set) var tracks: [Track] = []
+    private var catalog = LibraryCatalog()
+    private let storage: LibraryStorage?
     private(set) var isImporting = false
     var errorMessage: String?
 
-    private var rootURL: URL?
-    private let fileManager = FileManager.default
+    var tracks: [Track] { catalog.tracks }
+    var playlists: [Playlist] { catalog.playlists }
+    var favoriteIDs: Set<UUID> { catalog.favoriteIDs }
+    var history: [PlayEvent] { catalog.history }
+    var recentlyPlayed: [Track] { catalog.recentlyPlayed }
 
     init() {
         do {
-            let root = try fileManager.url(for: .applicationSupportDirectory,
-                                           in: .userDomainMask,
-                                           appropriateFor: nil, create: true)
-                .appendingPathComponent("MusicPlayer", isDirectory: true)
-            try fileManager.createDirectory(at: root.appendingPathComponent("Music"),
-                                            withIntermediateDirectories: true)
-            rootURL = root
-            let index = root.appendingPathComponent("library.json")
-            if fileManager.fileExists(atPath: index.path) {
-                tracks = try JSONDecoder().decode([Track].self, from: Data(contentsOf: index))
-                guard tracks.allSatisfy(\.hasSafeFileName) else {
-                    throw LibraryError.invalidIndex
-                }
-            }
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                      appropriateFor: nil, create: true)
+            let files = try LibraryStorage(at: support.appendingPathComponent("MusicPlayer", isDirectory: true))
+            let restored = try files.load()
+            storage = files
+            catalog = restored
         } catch {
-            rootURL = nil
-            tracks = []
-            errorMessage = "Unable to open the library: \(error.localizedDescription)"
+            storage = nil
+            errorMessage = "Unable to open the library. No files were changed. \(error.localizedDescription)"
         }
     }
 
     func fileURL(for track: Track) -> URL? {
-        guard track.hasSafeFileName else { return nil }
-        return rootURL?.appendingPathComponent("Music").appendingPathComponent(track.fileName)
+        guard tracks.contains(where: { $0.id == track.id }) else { return nil }
+        return storage?.audioURL(for: track)
+    }
+
+    func artworkURL(for track: Track) -> URL? {
+        guard track.artworkAvailable == true else { return nil }
+        return storage?.artworkURL(for: track.id)
     }
 
     func importFiles(_ urls: [URL]) async {
         guard !isImporting else { return }
-        guard let rootURL else {
-            errorMessage = "Library storage is unavailable."
-            return
-        }
+        guard let storage else { errorMessage = "Library storage is unavailable."; return }
         isImporting = true
         defer { isImporting = false }
-
         var failures: [String] = []
-        for url in urls {
+        for source in urls {
             do {
-                let track = try await AudioImport.copy(url, into: rootURL.appendingPathComponent("Music"))
+                try Task.checkCancellation()
+                let candidate = try await AudioImport.prepare(source, storage: storage)
                 do {
-                    let updated = tracks + [track]
-                    try save(updated, at: rootURL)
-                    tracks = updated
+                    // Earlier app versions have no digest. Compare only same-size legacy files off the UI actor.
+                    let legacy = tracks.filter { $0.contentHash == nil && $0.byteCount == candidate.byteCount }
+                    let duplicate = await Task.detached(priority: .utility) {
+                        guard let file = storage.audioURL(for: candidate) else { return nil as UUID? }
+                        return legacy.first { track in
+                            guard let old = storage.audioURL(for: track) else { return false }
+                            return FileManager.default.contentsEqual(atPath: old.path, andPath: file.path)
+                        }?.id
+                    }.value
+                    if let duplicate, tracks.contains(where: { $0.id == duplicate }) { throw CatalogError.duplicateTrack }
+                    try Task.checkCancellation()
+                    try commit { try $0.insert(candidate) }
                 } catch {
-                    if let copied = fileURL(for: track) {
-                        try? fileManager.removeItem(at: copied)
-                    }
+                    try? storage.discard(candidate)
                     throw error
                 }
+            } catch is CancellationError {
+                break
             } catch {
-                failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        if !failures.isEmpty {
-            errorMessage = failures.joined(separator: "\n")
-        }
+        if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
     }
 
-    private func save(_ tracks: [Track], at root: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(tracks).write(to: root.appendingPathComponent("library.json"),
-                                        options: .atomic)
-    }
-}
-
-private enum LibraryError: LocalizedError {
-    case invalidIndex
-    case unsupportedFile
-    case unreadableAudio
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidIndex: "The library contains an invalid file reference."
-        case .unsupportedFile: "This audio format is not supported."
-        case .unreadableAudio: "This file does not contain readable, playable audio."
-        }
-    }
-}
-
-private enum AudioImport {
-    static func copy(_ source: URL, into directory: URL) async throws -> Track {
-        // File access and copying can be slow, particularly for Files providers.
-        try await Task.detached(priority: .userInitiated) {
-            let access = source.startAccessingSecurityScopedResource()
-            defer { if access { source.stopAccessingSecurityScopedResource() } }
-
-            let ext = source.pathExtension.lowercased()
-            guard ["mp3", "flac", "m4a", "wav", "aif", "aiff", "caf", "aac", "alac"].contains(ext)
-            else { throw LibraryError.unsupportedFile }
-
-            let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            guard values.isRegularFile == true, values.isSymbolicLink != true else {
-                throw LibraryError.unsupportedFile
-            }
-
-            let id = UUID()
-            let fileName = "\(id.uuidString).\(ext)"
-            let destination = directory.appendingPathComponent(fileName)
-            do {
-                try FileManager.default.copyItem(at: source, to: destination)
-
-                let asset = AVURLAsset(url: destination)
-                let playable = try await asset.load(.isPlayable)
-                let protected = try await asset.load(.hasProtectedContent)
-                let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-                let duration = try await asset.load(.duration).seconds
-                guard playable, !protected, let audioTrack = audioTracks.first,
-                      duration.isFinite, duration > 0 else {
-                    throw LibraryError.unreadableAudio
-                }
-
-                let metadata = (try? await asset.load(.commonMetadata)) ?? []
-                let title = await text(.commonIdentifierTitle, in: metadata)
-                let artist = await text(.commonIdentifierArtist, in: metadata)
-                let album = await text(.commonIdentifierAlbumName, in: metadata)
-                let formats = (try? await audioTrack.load(.formatDescriptions)) ?? []
-                let sampleRate = formats.first.flatMap {
-                    CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mSampleRate
-                }
-                let fileSize = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-
-                return Track(
-                    id: id, fileName: fileName,
-                    title: title ?? source.deletingPathExtension().lastPathComponent,
-                    artist: artist ?? "Unknown artist",
-                    album: album ?? "Unknown album",
-                    duration: duration, format: ext.uppercased(),
-                    byteCount: Int64(fileSize), sampleRate: sampleRate
-                )
-            } catch {
-                try? FileManager.default.removeItem(at: destination)
-                throw error
-            }
-        }.value
+    func removeTrack(_ trackID: UUID) {
+        guard let track = tracks.first(where: { $0.id == trackID }), let storage else { return }
+        do {
+            try commit { try $0.remove(trackID) }
+        } catch { errorMessage = error.localizedDescription; return }
+        // Commit references before unlinking: a failed write must never break an existing track.
+        do { try storage.discard(track) }
+        catch { errorMessage = "Removed from the library, but its stored copy could not be fully deleted." }
     }
 
-    private static func text(_ identifier: AVMetadataIdentifier, in metadata: [AVMetadataItem]) async -> String? {
-        let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier).first
-        guard let item, let value = try? await item.load(.stringValue),
-              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return value
+    func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }
+    @discardableResult
+    func createPlaylist(named name: String) -> UUID? {
+        do {
+            try commit { try $0.createPlaylist(named: name) }
+            return catalog.playlists.last?.id
+        } catch { errorMessage = error.localizedDescription; return nil }
+    }
+    func renamePlaylist(_ id: UUID, to name: String) { edit { try $0.renamePlaylist(id, to: name) } }
+    func deletePlaylist(_ id: UUID) { edit { try $0.deletePlaylist(id) } }
+    func addTrack(_ trackID: UUID, to playlistID: UUID) { edit { try $0.addTrack(trackID, to: playlistID) } }
+    func removeTrack(_ trackID: UUID, from playlistID: UUID) { edit { try $0.removeTrack(trackID, from: playlistID) } }
+    func moveTracks(in id: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        edit { try $0.moveTracks(in: id, fromOffsets: offsets, toOffset: destination) }
+    }
+    func recordPlay(_ trackID: UUID) { edit { $0.recordPlay(trackID) } }
+    func clearHistory() { edit { $0.clearHistory() } }
+
+    private func edit(_ change: (inout LibraryCatalog) throws -> Void) {
+        do { try commit(change) } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func commit(_ change: (inout LibraryCatalog) throws -> Void) throws {
+        guard let storage else { throw CatalogError.invalidIndex }
+        var updated = catalog
+        try change(&updated)
+        try storage.save(updated)
+        catalog = updated
     }
 }

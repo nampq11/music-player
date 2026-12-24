@@ -10,6 +10,12 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public let format: String
     public let byteCount: Int64
     public let sampleRate: Double?
+    // Optional additions keep the original, unversioned library readable.
+    public let codec: String?
+    public let channels: Int?
+    public let bitDepth: Int?
+    public let contentHash: String?
+    public let artworkAvailable: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -20,7 +26,12 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         duration: Double,
         format: String,
         byteCount: Int64,
-        sampleRate: Double? = nil
+        sampleRate: Double? = nil,
+        codec: String? = nil,
+        channels: Int? = nil,
+        bitDepth: Int? = nil,
+        contentHash: String? = nil,
+        artworkAvailable: Bool? = nil
     ) {
         self.id = id
         self.fileName = fileName
@@ -31,10 +42,24 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         self.format = format
         self.byteCount = byteCount
         self.sampleRate = sampleRate
+        self.codec = codec
+        self.channels = channels
+        self.bitDepth = bitDepth
+        self.contentHash = contentHash
+        self.artworkAvailable = artworkAvailable
     }
 
     public var hasSafeFileName: Bool {
         !fileName.isEmpty && fileName != "." && fileName != ".."
             && !fileName.contains("/") && !fileName.contains("\\")
+            && fileName.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
+    /// Both the legacy importer and current importer allocate filenames from the track ID.
+    public var hasOwnedFileName: Bool {
+        guard hasSafeFileName, let dot = fileName.lastIndex(of: ".") else { return false }
+        let suffix = fileName[fileName.index(after: dot)...]
+        return UUID(uuidString: String(fileName[..<dot])) == id &&
+            !suffix.isEmpty && suffix.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
     }
 }

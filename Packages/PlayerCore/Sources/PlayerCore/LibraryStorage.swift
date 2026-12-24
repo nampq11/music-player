@@ -1,0 +1,69 @@
+import Foundation
+
+/// All persistent paths are derived from the sandbox root and identifiers allocated by the app.
+public struct LibraryStorage: Sendable {
+    public let root: URL
+    public var music: URL { root.appendingPathComponent("Music", isDirectory: true) }
+    public var artwork: URL { root.appendingPathComponent("Artwork", isDirectory: true) }
+    public var index: URL { root.appendingPathComponent("library.json") }
+
+    public init(at root: URL) throws {
+        guard root.isFileURL else { throw CatalogError.invalidIndex }
+        self.root = root
+        for directory in [root, music, artwork] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let values = try directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else { throw CatalogError.invalidIndex }
+        }
+    }
+
+    public func load() throws -> LibraryCatalog {
+        do {
+            let values = try index.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+            guard values.isSymbolicLink != true, values.isRegularFile == true else { throw CatalogError.invalidIndex }
+            return try JSONDecoder().decode(LibraryCatalog.self, from: Data(contentsOf: index))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return LibraryCatalog()
+        }
+    }
+
+    public func save(_ catalog: LibraryCatalog) throws {
+        try JSONEncoder().encode(catalog).write(to: index, options: .atomic)
+    }
+
+    public func audioURL(for track: Track) -> URL? {
+        guard track.hasOwnedFileName else { return nil }
+        return music.appendingPathComponent(track.fileName)
+    }
+
+    public func artworkURL(for id: UUID) -> URL { artwork.appendingPathComponent("\(id.uuidString).jpg") }
+
+    /// Call only for a newly staged track or after its removal from the index was committed.
+    public func discard(_ track: Track) throws {
+        guard let original = audioURL(for: track) else { throw CatalogError.invalidIndex }
+        try Self.removeRegularFileIfPresent(original)
+        try Self.removeRegularFileIfPresent(artworkURL(for: track.id))
+    }
+
+    private static func removeRegularFileIfPresent(_ url: URL) throws {
+        do {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CatalogError.invalidIndex }
+            try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return
+        }
+    }
+
+    /// Used inside the Files provider's coordinated read. Copy, never move or transcode.
+    public func copyOriginal(at source: URL, to id: UUID, fileExtension: String) throws -> URL {
+        guard source.isFileURL, !fileExtension.isEmpty, fileExtension.utf8.allSatisfy({
+            (97...122).contains($0) || (48...57).contains($0)
+        }) else { throw CatalogError.invalidIndex }
+        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CatalogError.invalidIndex }
+        let destination = music.appendingPathComponent("\(id.uuidString).\(fileExtension)")
+        try FileManager.default.copyItem(at: source, to: destination)
+        return destination
+    }
+}
