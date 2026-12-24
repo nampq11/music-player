@@ -9,3 +9,19 @@ DerivedData/
 .env
 .env.*
 .DS_Store
+
+# Local audio, Apple SDK downloads, and signing material
+*.xip
+*.sdk
+*.pfx
+*.cer
+*.pem
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.aac
+*.alac
+*.aif
+*.aiff
+*.caf

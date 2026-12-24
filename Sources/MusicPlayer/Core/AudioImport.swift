@@ -38,6 +38,11 @@ enum AudioImport {
             let artworkURL = storage.artworkURL(for: id)
             do {
                 try Task.checkCancellation()
+                #if os(iOS)
+                // A provider's stronger protection class must not break next-track playback on lock.
+                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                                      ofItemAtPath: url.path)
+                #endif
                 let container = try containerName(at: url)
                 let asset = LocalAudioAsset.open(url)
                 guard try await !asset.load(.hasProtectedContent) else { throw Failure.protected }

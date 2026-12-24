@@ -61,4 +61,20 @@ jobs:
           assert (app / info["CFBundleExecutable"]).is_file()
           assert "audio" in info["UIBackgroundModes"]
           assert "iPhoneOS" in info["CFBundleSupportedPlatforms"]
+          icons = info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconFiles", [])
+          icons = icons or info.get("CFBundleIconFiles", [])
+          assert icons and any(app.glob("*.png")), "Missing home screen icon"
+          with (app / "PrivacyInfo.xcprivacy").open("rb") as f:
+              assert plistlib.load(f)["NSPrivacyTracking"] is False
           PY
+      - name: Exercise the real importer with a temporary silent file
+        run: |
+          build_dir="$(mktemp -d)"
+          trap 'rm -rf "$build_dir"' EXIT
+          target="$(uname -m)-apple-macos15.0"
+          swiftc -swift-version 6 -target "$target" -emit-module -emit-library -module-name PlayerCore \
+            Packages/PlayerCore/Sources/PlayerCore/*.swift -emit-module-path "$build_dir/PlayerCore.swiftmodule" \
+            -o "$build_dir/libPlayerCore.dylib"
+          swiftc -swift-version 6 -target "$target" -parse-as-library -I "$build_dir" -L "$build_dir" -lPlayerCore \
+            Sources/MusicPlayer/Core/AudioImport.swift scripts/check_native_import.swift -o "$build_dir/check-import"
+          DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import"

@@ -15,6 +15,15 @@ def main() -> None:
     for key in ("version: 1", "bundleID:", "product: MusicPlayer", "infoPath: Info.plist"):
         assert key in config, f"Missing xtool configuration: {key}"
 
+    icon_path = ROOT / "Resources/AppIcon.png"
+    data = icon_path.read_bytes()
+    assert "iconPath: Resources/AppIcon.png" in config
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[16:24] == (1024).to_bytes(4, "big") * 2
+    assert "Resources/PrivacyInfo.xcprivacy" in config
+    with (ROOT / "Resources/PrivacyInfo.xcprivacy").open("rb") as stream:
+        privacy = plistlib.load(stream)
+    assert privacy["NSPrivacyTracking"] is False and not privacy["NSPrivacyCollectedDataTypes"]
+
     manifest = (ROOT / "Package.swift").read_text()
     assert '.library(name: "MusicPlayer"' in manifest
     assert ".iOS(.v18)" in manifest

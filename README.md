@@ -1,92 +1,61 @@
 # Music Player
 
-A native, standalone iOS offline music player starter. Built with SwiftUI, Swift Package Manager and xtool from Linux; no Xcode project or cloud service.
+An offline iPhone player for audio files you own or have permission to use. Built with SwiftUI, Swift Package Manager and xtool. No account, streaming catalog, runtime third-party dependencies, Xcode project or Xcode IDE.
 
-## Status
+## Listen
 
-This is an initial source-code prototype, not a verified iOS release. It implements local import, metadata, search, a sequential playback queue, a player screen, and system audio integration. Actual audio compatibility, background behavior and signing require an iPhone test.
+1. Open **Library → Import music**, choose one or more files in Files and allow any file provider to finish downloading its local copy. After import, that provider and network are not required for playback.
+2. Browse Songs, Albums or Artists, or use Search. Tap a song to play its collection. Open a song’s actions to favorite it, queue it, add it to a playlist or remove the app’s copy. Removing the app’s copy never removes the original in Files.
+3. Tap the mini player for Now Playing, output routing, shuffle/repeat, sleep timer, queue editing and Audio Information. Settings also provides the timer, queue, audio information and history clearing. The queue reopens paused at the saved position, never playing unexpectedly.
 
-## Target environment
+Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M4A) depend on the **actual container and decoder**, not the extension. AIFF and CAF are also admitted when readable. Unplayable and protected assets are rejected. Identical file bytes are treated as duplicates; different encodings of the same song are not. Only extracted cover thumbnails are resized.
 
-- Ubuntu 24.04 LTS, x86_64 or ARM64 with a compatible xtool build.
-- iPhone 15, iOS 27, with Developer Mode enabled for local development.
-- Swift 6.4 series and a matching Darwin Swift SDK (the current xtool Linux guide specifies Xcode 27.1).
-- Stable xtool 1.x; check the official compatibility instructions before upgrading.
+## Ubuntu 24.04: build and deploy
 
-The iOS SDK is still necessary, but Xcode IDE and xcodebuild are not used. The project has no `.xcodeproj`.
+The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance device. Use Swift 6.4, xtool 1.26.0 and the matching iOS SDK. The SDK is a build input; the IDE and xcodebuild are not used.
 
-## Setup
+1. Install [Swift for Linux](https://swift.org/install/linux/) and [xtool 1.26.0](https://github.com/xtool-org/xtool/releases/tag/1.26.0) for your CPU. Put the executable on PATH and verify `swift --version` and `xtool --version`.
+2. Follow the [xtool Linux setup](https://xtool.sh/documentation/xtool/installation-linux/) to obtain the licensed Xcode 27.1 archive from [Apple Developer Downloads](https://developer.apple.com/download/all/?q=Xcode). Keep it outside the repository.
+3. Install the SDK and run the verification gates from the repository root:
 
-1. Install Swift for Ubuntu 24.04 using the [official Swift installation guide](https://swift.org/install/linux/). Follow the xtool guide's toolchain version requirement.
-2. Install USB/device support:
-   ```bash
+   ```sh
+   xtool sdk install /absolute/path/to/Xcode_27.1.xip
+   xtool sdk status
+   python3 scripts/check_source.py
+   swift test --package-path Packages/PlayerCore
+   xtool dev build
+   ```
+
+   The unsigned build produces `xtool/MusicPlayer.app`, not an installable App Store release.
+4. For USB installation, install the device tools:
+
+   ```sh
    sudo apt update
    sudo apt install usbmuxd libimobiledevice-utils
    ```
-3. Install the stable xtool release for your Linux architecture from [GitHub releases](https://github.com/xtool-org/xtool/releases). Avoid 2.x prerelease updates until explicitly tested.
-4. Obtain the matching Xcode archive from [Apple Developer Downloads](https://developer.apple.com/download/all/?q=Xcode). Accept Apple's SDK license and keep the archive outside the repository. Follow [xtool's Linux setup](https://xtool.sh/documentation/xtool/installation-linux/) to extract/install its Darwin SDK:
-   ```bash
-   xtool sdk install /path/to/Xcode_27.1.xip
-   xtool sdk status
+
+5. Unlock the phone, trust the host and enable Developer Mode. Keep the same bundle ID when updating an existing installation; changing the ID creates another sandbox. For a first install, replace the template ID in `xtool.yml` with your own if needed. xtool may prefix development bundle IDs.
+
+   ```sh
+   xtool devices --usb --no-wait
+   xtool auth login
+   xtool dev
    ```
-   Use the exact path to your downloaded archive and the matching SDK version for your toolchain.
-5. Authenticate interactively with xtool when deploying:
-   ```bash
-   xtool auth
-   ```
-   Signing and provisioning depend on Apple's services, account and device support. Do not store Apple ID credentials or signing files in the repository.
-6. Connect your iPhone via USB, unlock it, trust the computer and enable Developer Mode in Settings. Check the connection with `ideviceinfo` or `xtool devices`.
-7. Set your own unique bundle ID in `xtool.yml`. The supplied `com.example.musicplayer` is a starting placeholder and may be prefixed by xtool during development signing.
 
-## Build, deploy and test
+   Authenticate with Apple locally. Do not paste account credentials into chat, commit signing files or redistribute the SDK. Build/signing and device support are independent; only a signed installation on hardware can verify playback.
 
-From the repository root:
+## Verification and release gate
 
-```bash
-# Build without installing on the phone
-xtool dev build
+Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. Neither can establish hardware behavior. See the pull request checks for the exact revision’s outcome.
 
-# Build, sign and install on the connected iPhone
-xtool dev
+Before shipping on the target phone:
 
-# Linux-native tests for the portable model and queue
-swift test --package-path Packages/PlayerCore
+- [ ] Install, launch, import authorized examples of each codec/container, including a malformed file, renamed duplicate and artwork. Cancel a Files selection; verify previous music is still available.
+- [ ] Disable network; play, pause, resume, seek and advance. Compare source and stored file digests for an authorized test import. Read source properties and active session rate separately.
+- [ ] Create/edit a playlist, favorite a song, review history, reorder a repeated song in the queue, exercise all repeat/shuffle states and timer expiry. Remove the current track and reopen the app; verify paused restoration and intact originals.
+- [ ] Lock the display and use Lock Screen and Control Center. Test interruption/resume, wired disconnect without speaker leakage, Bluetooth and AirPlay changes, and sleep timer expiry while locked.
+- [ ] Check VoiceOver, large Dynamic Type, light/dark appearance, responsiveness, storage failure, memory and energy on a representative library.
 
-# Static configuration checks (Python 3)
-python3 scripts/check_source.py
-```
+There is no verified gapless, ReplayGain, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
 
-The first cross-build may take longer because Swift modules for the iOS SDK must be built. If the phone is not detected, consult the official xtool setup/troubleshooting guide. Apple account login or provisioning can fail independently from compilation. No simulator workflow is assumed on Ubuntu.
-
-## Features in the starter
-
-- Files picker import of user-authorized audio, copying original bytes without conversion.
-- Durable local audio files and metadata index; title, artist, album, duration and available source sample rate.
-- Local library search, sequential queue, play/pause, seek, previous/next and automatic advance.
-- Now Playing and source/session sample-rate display.
-- Background audio configuration, remote media controls, interruption and route-change handling.
-
-Codec support still depends on iOS being able to decode the specific file/container. Album artwork, playlists, favorites, gapless playback, shuffle/repeat and crossfade are not implemented yet.
-
-## Device acceptance checklist
-
-- [ ] Build and install successfully on Ubuntu 24.04 and iPhone 15 / iOS 27.
-- [ ] Import authorized MP3, FLAC, WAV, AAC/M4A and ALAC-in-M4A samples.
-- [ ] Import cancellation, unsupported files, malformed files and insufficient storage do not corrupt existing library data.
-- [ ] Library persists after terminating and reopening the app.
-- [ ] Disable network access and verify local playback, seek and queue navigation.
-- [ ] Lock the screen and verify continued playback and media controls.
-- [ ] Test phone/audio interruptions, headphones disconnect and Bluetooth route switching.
-- [ ] Check source and actual session sample rate against a known file and output route.
-- [ ] Compare hashes of source and stored file where accessible to verify lossless copying.
-
-## Documentation
-
-- [Product principles](docs/PRODUCT.md)
-- [Design and technical decisions](docs/DESIGN.md)
-- [Security and threat model](docs/SECURITY.md)
-- [Repository instructions for coding agents](AGENTS.md)
-
-## Verification status
-
-The repository must pass the portable tests and iOS build before a device release. Static checks alone are not a substitute for compiling Swift or testing audio. No sample audio files are included.
+[Product](docs/PRODUCT.md) · [Architecture and engine decision](docs/DESIGN.md) · [Security](docs/SECURITY.md) · [Development instructions](AGENTS.md)

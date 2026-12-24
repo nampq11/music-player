@@ -1,83 +1,36 @@
 # Design
 
-## Principles
+SwiftUI and Observation present one local library on iOS 18+. The target device is iPhone 15/iOS 27; the development path is Ubuntu 24.04, Swift 6.4, SwiftPM and xtool. There is no Xcode project or runtime third-party dependency.
 
-Prefer native APIs, minimal dependencies and clear ownership of state. Keep audio decoding separate from library management and UI. Be honest about measured versus inferred audio properties. Start with the smallest end-to-end implementation that can be tested on the target device.
+## Ownership
 
-## Environment
-
-| Item | Decision |
+| Layer | Responsibility |
 | --- | --- |
-| Build host | Ubuntu 24.04 LTS |
-| Target device | iPhone 15, iOS 27 |
-| Deployment target | iOS 18 or later (proposed; only iOS 27 is the first device target) |
-| Toolchain | Swift 6.4 series and matching Darwin SDK from Xcode 27.1, per current xtool Linux setup instructions |
-| Build | Stable xtool 1.x and SwiftPM |
-| UI | SwiftUI and Observation |
-| Audio baseline | AVFoundation, AVPlayer, AVAudioSession |
-| Remote media controls | MediaPlayer |
-| MVP storage | Original files plus an atomic Codable JSON index |
-| Backend | None |
+| PlayerCore | Portable track metadata, owned paths and atomic catalog storage; playlists, favorites and history; queue occurrences, repeat/shuffle, validated playback checkpoint restoration. No Apple media frameworks. |
+| LibraryStore / AudioImport | Main-actor catalog publication only after successful persistence. A cancellable worker coordinates the Files copy, verifies and reads a self-contained audio file, fingerprints the original bytes and writes a bounded cover thumbnail. |
+| PlaybackService / PlaybackBindings | One AVPlayer and one source of playback intent. Item identity and seek tickets reject stale completions. The bindings own and remove system registrations; the service owns the audio session, queue, timer, checkpoints and history callback. |
+| SwiftUI | Library, Playlists and Search share a mini player and reveal controls as needed. Native navigation, menus, VoiceOver actions, adaptable rows and system colors. No separate view model holds a second queue or player. |
 
-No Xcode project is maintained. The SDK archive is a toolchain input, not an Xcode IDE build workflow. Toolchain/signing compatibility on Ubuntu must be verified, including any xtool release changes.
+## Storage and invariants
 
-## Architecture
+Application Support/MusicPlayer contains Music/ for the original bytes, Artwork/ for generated JPEG thumbnails, library.json and playback.json. The picker’s original URL is not persisted. Tracks are identified by UUID, not by title or position. Each app-owned audio filename matches its catalog UUID. The original array-only index is read without rewriting on open; its next mutation writes the versioned catalog. Unreadable, conflicting or unknown-version catalogs are not replaced. Existing optional format/artwork fields can remain unavailable for tracks imported by older versions.
 
-```mermaid
-flowchart LR
-    Files[Files picker] --> Store[LibraryStore]
-    Store --> Disk[Original audio + JSON index]
-    Store --> UI[SwiftUI Library]
-    UI --> Player[PlaybackService]
-    Core[PlayerCore queue and track model] --> Player
-    Player --> Engine[AVPlayer]
-    Engine --> Session[AVAudioSession]
-    Session --> Output[iOS output route]
-    Remote[MediaPlayer system controls] <--> Player
-```
+The catalog and its relationships are written atomically. Track deletion saves removal of references before deleting the owned files: a failed write leaves the playable catalog untouched, and a crash can leave an unreferenced app copy rather than a broken live reference. Unknown files are not swept or deleted. New imports use a streaming SHA-256 of the copied data; same-size pre-digest legacy candidates are compared byte-for-byte. The original encoded file is never normalized or resampled.
 
-- The app is a SwiftPM library product containing the SwiftUI application entry point. xtool packages it into an iOS app.
-- The portable local Swift package contains immutable track metadata and sequential queue logic. It is testable on Ubuntu without the Darwin SDK.
-- The library store imports files, persists metadata, and resolves only app-owned file paths.
-- The playback service owns AVPlayer, queue navigation, system audio session, errors, playback position and remote commands.
-- SwiftUI views observe state and send user actions to the services. They do not own the playback engine.
+Each queue occurrence has its own ID, including duplicates. The checkpoint stores occurrence and track IDs, user order, shuffle order, selection, repeat mode and position; it resolves current library records at restore rather than trusting stored paths. Save on edits, pauses, lifecycle changes and periodically during playback. Restore paused. The sleep timer is session-only. Recents deduplicate the bounded event history; the callback fires on actual playing state, not merely on selection. Sorting by recent addition uses insertion order. Album grouping uses album title and track artist to distinguish identically named releases; compilation tracks with differing artists may appear separately.
 
-## Audio playback
+## Audio engine decision
 
-Copy the original bytes into app-owned storage. Verify that the copied file exposes a playable audio track and finite duration; supported format extensions are not a guarantee that every file will decode. Leave decoding and audio routing to iOS. Request the playback audio session category and enable the audio background mode.
+| Candidate | Compatibility and maintenance | Target measurement |
+| --- | --- | --- |
+| [AVPlayer](https://developer.apple.com/documentation/avfoundation/avplayer) | Selected: native local file items, OS decoders and routes, little graph or buffer management. App-managed item transitions do not establish gaplessness. | No on-device latency, energy or gap measurement yet. |
+| [AVAudioEngine / AVAudioPlayerNode](https://developer.apple.com/documentation/avfaudio/avaudioplayernode) | Can schedule buffers/segments and support a processing graph. The app would own scheduling, conversion and route reconfiguration; more code to verify for the present no-DSP product. | Not benchmarked on the target. |
+| [SFBAudioEngine](https://github.com/sbooth/SFBAudioEngine) | Additional decoders and a queue; upstream conditions gapless playback on matching sample rates and channel counts. Adds native dependencies, licensing review and cross-toolchain integration. | Not benchmarked on the target. |
 
-Read source sample rate from the available audio format description, and actual session sample rate from AVAudioSession after activation or route changes. The latter does not describe every possible hardware transport or guarantee lossless/bit-perfect output. No EQ, normalization, crossfade, resampling override, transcoding or upsampling is implemented in this starter.
+Use the playback category, leave rate negotiation to iOS and read the session rate only while active. The codec comes from a stream description, not an extension; unavailable values remain unknown. Matching rates alone do not prove bit-perfect output. EQ, ReplayGain and guaranteed gapless playback are deliberately not offered.
 
-Use AVPlayer for the first device-validation spike. Sequential transitions are app-managed, not guaranteed gapless. Before adding AVAudioEngine, SFBAudioEngine, or a custom decoder, measure supported formats, transitions, latency, memory, power, and output behavior on the actual device. A future engine should expose operations similar to the existing playback service. Do not add an unverified package dependency solely for theoretical audio quality.
+Before changing engines, compare the same authorized files and fixed routes on the target phone: codec success, time to first audible sample, seek latency, inter-track discontinuity for matched and mixed formats, route recovery, memory and sustained energy. Record device/OS, route, test files and repetitions; compare measured results, not feature claims. A Linux unit test or macOS importer check does not measure iPhone output.
 
-## Data and storage
+## Verification
 
-Use Application Support/MusicPlayer for durable app data:
-
-- Music/: generated UUID file names containing unmodified imported audio.
-- library.json: small metadata index written atomically.
-
-If the index cannot be opened or is invalid, fail closed instead of overwriting it. Import uses a staged copy with best-effort removal on error. An unexpected process exit during import can leave an orphaned file; recovery and deletion UI are future work.
-
-JSON is a deliberate first-spike choice to reduce toolchain and schema complexity. Evaluate SwiftData migration after validating macro support with xtool. No binary audio is placed inside a database. Duplicate imports are allowed; deduplication is deferred.
-
-## UI design
-
-Use native controls, dynamic type, light/dark adaptation, VoiceOver labels, and readable layout. Library import and search are first-class. Keep the mini player visible while browsing. Now Playing exposes transport and factual audio information; its decorative artwork is a placeholder until embedded artwork support is implemented.
-
-## Testing and verification
-
-- Portable Swift tests: selected track, boundaries, missing selection, path safety, model serialization.
-- iOS compile/packaging: `xtool dev build`.
-- Device acceptance: import authorized audio samples for each format, confirm playback and seek, next/previous, lock screen, interruptions, route changes, offline operation, persistence, and error handling.
-- Compare source/imported file hashes where accessible; inspect the sample-rate display for known source formats and output routes.
-- Measure power and memory before making performance or quality claims.
-- Unit tests do not establish iOS build compatibility, remote command behavior or bit-perfect playback.
-
-## References
-
-- [xtool Linux setup](https://xtool.sh/documentation/xtool/installation-linux/)
-- [xtool app structure](https://xtool.sh/documentation/xtool/control/)
-- [AVPlayer](https://developer.apple.com/documentation/avfoundation/avplayer)
-- [Apple playback configuration](https://developer.apple.com/documentation/avfoundation/configuring-your-app-for-media-playback)
-- [SFBAudioEngine](https://github.com/sbooth/SFBAudioEngine) (candidate, not a dependency)
+See the [build and device procedure](../README.md#ubuntu-2404-build-and-deploy). CI intentionally separates portable tests from an unsigned xtool package and an Apple-framework import smoke. There is no SDK archive, signing identity or test recording in the repository.
