@@ -1,0 +1,30 @@
+# Agent Instructions
+
+## Project context
+
+- Read [PRODUCT.md](docs/PRODUCT.md) for product principles and scope.
+- Read [DESIGN.md](docs/DESIGN.md) for technical decisions and verification.
+- Read [SECURITY.md](docs/SECURITY.md) for trust boundaries and accepted risks.
+- Keep these documents authoritative and concise. Do not duplicate their content here.
+
+## Development
+
+- Use Swift, SwiftUI, SwiftPM, and xtool. Do not introduce an Xcode project.
+- Prefer native frameworks and small, testable components.
+- Preserve imported audio bytes; never re-encode audio during import.
+- Do not add network services, Spotify integrations, or dependencies without a documented reason.
+- Use English for source code, comments, UI labels, tests, and documentation.
+- Keep Apple-specific code in the app; keep the portable core independent of Apple frameworks.
+
+## Verification
+
+- Run `swift test --package-path Packages/PlayerCore` for portable unit tests.
+- Run `xtool dev build` for the iOS build.
+- Verify background playback, interruptions, remote controls, and route changes on the physical iPhone.
+- Report commands and their actual results. Never claim unexecuted device tests passed.
+- Keep private files, credentials, and signing artifacts out of version control.
+
+## Documentation
+
+Update the affected principle document in the same change when behavior, decisions or threats change.
+Keep temporary implementation plans and task tracking outside the principle documents.

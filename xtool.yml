@@ -1,0 +1,4 @@
+version: 1
+bundleID: com.example.musicplayer
+product: MusicPlayer
+infoPath: Info.plist

@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+xtool/
+DerivedData/
+*.ipa
+*.mobileprovision
+*.p12
+*.p8
+.env
+.env.*
+.DS_Store
