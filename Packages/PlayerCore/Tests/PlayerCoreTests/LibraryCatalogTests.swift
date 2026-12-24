@@ -137,3 +137,36 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     #expect(throws: CatalogError.invalidIndex) { try files.copyOriginal(at: link, to: UUID(), fileExtension: "wav") }
     #expect(try Data(contentsOf: files.index) == original)
 }
+
+@Test func legacyZeroSampleRateIsUnknownButVersionedInvalidPropertiesStillFailClosed() throws {
+    let a = fixture("No reported rate"), b = fixture("Known rate")
+    func original(_ track: Track, rate: Double) -> [String: Any] {
+        ["id": track.id.uuidString, "fileName": track.fileName, "title": track.title,
+         "artist": track.artist, "album": track.album, "duration": track.duration,
+         "format": track.format, "byteCount": track.byteCount, "sampleRate": rate]
+    }
+    let raw = [original(a, rate: 0), original(b, rate: 44_100)]
+    let old = try JSONSerialization.data(withJSONObject: raw)
+    let catalog = try JSONDecoder().decode(LibraryCatalog.self, from: old)
+    #expect(catalog.tracks.map(\.id) == [a.id, b.id])
+    #expect(catalog.tracks[0].sampleRate == nil)
+    #expect(catalog.tracks[1].sampleRate == 44_100)
+    let fields: [String: Any] = ["version": 1, "tracks": raw, "playlists": [], "favoriteIDs": [], "history": []]
+    let versioned = try JSONSerialization.data(withJSONObject: fields)
+    #expect(throws: CatalogError.invalidIndex) { try JSONDecoder().decode(LibraryCatalog.self, from: versioned) }
+}
+
+@Test func aReplacedManagedFileCannotReadOrDeleteASymlinkTarget() throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let files = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let song = fixture()
+    let original = tmp.appendingPathComponent("original")
+    let bytes = Data([0, 1, 2, 3])
+    try bytes.write(to: original)
+    let managed = try #require(files.audioURL(for: song))
+    try FileManager.default.createSymbolicLink(at: managed, withDestinationURL: original)
+    #expect(files.readableAudioURL(for: song) == nil)
+    #expect(throws: CatalogError.invalidIndex) { try files.discard(song) }
+    #expect(try Data(contentsOf: original) == bytes)
+}

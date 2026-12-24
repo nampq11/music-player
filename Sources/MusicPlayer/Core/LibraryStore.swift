@@ -33,18 +33,13 @@ final class LibraryStore {
 
     func fileURL(for track: Track) -> URL? {
         guard let stored = tracks.first(where: { $0.id == track.id }),
-              let url = storage?.audioURL(for: stored) else { return nil }
-        return regularFile(url)
+              let url = storage?.readableAudioURL(for: stored) else { return nil }
+        return url
     }
 
     func artworkURL(for track: Track) -> URL? {
-        guard track.artworkAvailable == true, let url = storage?.artworkURL(for: track.id) else { return nil }
-        return regularFile(url)
-    }
-
-    private func regularFile(_ url: URL) -> URL? {
-        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        return values?.isRegularFile == true && values?.isSymbolicLink != true ? url : nil
+        guard track.artworkAvailable == true else { return nil }
+        return storage?.artworkURL(for: track.id)
     }
 
     func importFiles(_ urls: [URL]) async {
@@ -63,7 +58,7 @@ final class LibraryStore {
                     let duplicate = await Task.detached(priority: .utility) {
                         guard let file = storage.audioURL(for: candidate) else { return nil as UUID? }
                         return legacy.first { track in
-                            guard let old = storage.audioURL(for: track) else { return false }
+                            guard let old = storage.readableAudioURL(for: track) else { return false }
                             return FileManager.default.contentsEqual(atPath: old.path, andPath: file.path)
                         }?.id
                     }.value

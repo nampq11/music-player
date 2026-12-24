@@ -1,5 +1,7 @@
 .build/
 .swiftpm/
+.bsp/xtool.json
+.sourcekit-lsp/config.json
 xtool/
 DerivedData/
 *.ipa
@@ -17,6 +19,7 @@ DerivedData/
 *.cer
 *.pem
 *.wav
+*.wave
 *.flac
 *.mp3
 *.m4a

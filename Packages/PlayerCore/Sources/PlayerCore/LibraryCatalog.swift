@@ -48,7 +48,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             favoriteIDs = try fields.decode(Set<UUID>.self, forKey: .favoriteIDs)
             history = try fields.decode([PlayEvent].self, forKey: .history)
         } else {
-            tracks = try decoder.singleValueContainer().decode([Track].self)
+            tracks = try decoder.singleValueContainer().decode([Track].self).map(\.migratedFromLegacyArray)
         }
         let ids = Set(tracks.map(\.id))
         guard ids.count == tracks.count, tracks.allSatisfy(Self.validTrack),

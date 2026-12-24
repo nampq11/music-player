@@ -36,6 +36,13 @@ public struct LibraryStorage: Sendable {
         return music.appendingPathComponent(track.fileName)
     }
 
+    public func readableAudioURL(for track: Track) -> URL? {
+        guard let url = audioURL(for: track),
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+        return url
+    }
+
     public func artworkURL(for id: UUID) -> URL { artwork.appendingPathComponent("\(id.uuidString).jpg") }
 
     /// Call only for a newly staged track or after its removal from the index was committed.

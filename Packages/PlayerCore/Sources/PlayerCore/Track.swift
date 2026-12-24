@@ -9,7 +9,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public let duration: Double
     public let format: String
     public let byteCount: Int64
-    public let sampleRate: Double?
+    public private(set) var sampleRate: Double?
     // Optional additions keep the original, unversioned library readable.
     public let codec: String?
     public let channels: Int?
@@ -47,6 +47,13 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         self.bitDepth = bitDepth
         self.contentHash = contentHash
         self.artworkAvailable = artworkAvailable
+    }
+
+    // The first importer stored the raw Core Audio sample rate, including its zero/unknown sentinel.
+    var migratedFromLegacyArray: Track {
+        var track = self
+        if track.sampleRate == 0 { track.sampleRate = nil }
+        return track
     }
 
     public var hasSafeFileName: Bool {
