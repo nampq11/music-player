@@ -132,12 +132,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     public mutating func moveTracks(in playlistID: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int) throws {
         let i = try playlistIndex(playlistID)
-        let items = playlists[i].trackIDs
-        guard !offsets.isEmpty, offsets.allSatisfy(items.indices.contains),
-              (0...items.count).contains(destination) else { return }
-        var remaining = items.enumerated().compactMap { offsets.contains($0.offset) ? nil : $0.element }
-        remaining.insert(contentsOf: offsets.map { items[$0] }, at: destination - offsets.filter { $0 < destination }.count)
-        playlists[i].trackIDs = remaining
+        playlists[i].trackIDs = playlists[i].trackIDs.moved(fromOffsets: offsets, toOffset: destination)
     }
 
     private func playlistIndex(_ id: UUID) throws -> Int {

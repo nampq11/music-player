@@ -64,6 +64,18 @@ private func track(_ title: String) -> Track {
     #expect(queue.entries.isEmpty && queue.current == nil)
 }
 
+@Test func aMoveOutsideTheQueueChangesNothing() {
+    let songs = (1...3).map { track("Track \($0)") }
+    var queue = PlaybackQueue()
+    queue.replace(with: songs, startingAt: songs[0].id)
+    queue.toggleShuffle()
+    let visible = queue.entries
+    queue.move(fromOffsets: IndexSet([0]), toOffset: 4)
+    queue.move(fromOffsets: IndexSet(integer: 3), toOffset: 0)
+    queue.move(fromOffsets: IndexSet(), toOffset: 0)
+    #expect(queue.entries == visible && queue.isShuffled)
+}
+
 @Test func shuffleIsReversibleAndManualReorderUsesTheVisibleSequence() {
     let songs = (1...6).map { track("Track \($0)") }
     var queue = PlaybackQueue()

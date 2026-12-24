@@ -109,11 +109,7 @@ public struct PlaybackQueue: Sendable {
     }
 
     public mutating func move(fromOffsets offsets: IndexSet, toOffset destination: Int) {
-        guard !offsets.isEmpty, offsets.allSatisfy(entries.indices.contains),
-              (0...entries.count).contains(destination) else { return }
-        let moved = offsets.map { entries[$0] }
-        var updated = entries.enumerated().compactMap { offsets.contains($0.offset) ? nil : $0.element }
-        updated.insert(contentsOf: moved, at: destination - offsets.filter { $0 < destination }.count)
+        let updated = entries.moved(fromOffsets: offsets, toOffset: destination)
         guard updated != entries else { return }
         let selected = currentEntryID
         entries = updated
