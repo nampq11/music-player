@@ -46,7 +46,7 @@ The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance devi
 
 ## Verification and release gate
 
-Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. When the same runner has an installed iOS 27 simulator runtime, CI also installs and launches a simulator build on a fresh iPhone 15 profile. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
+Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. When the same runner has a compatible installed iOS 27 simulator, CI also installs and launches the app on a fresh profile. It prefers iPhone 15 and reports the actual model and runtime if a different iPhone profile is required. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
 
 Before shipping on the target phone:
 
