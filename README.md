@@ -46,7 +46,7 @@ The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance devi
 
 ## Verification and release gate
 
-Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. Neither can establish hardware behavior. See the pull request checks for the exact revision’s outcome.
+Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. When the same runner has an installed iOS 27 simulator runtime, CI also installs and launches a simulator build on a fresh iPhone 15 profile. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
 
 Before shipping on the target phone:
 
@@ -54,7 +54,7 @@ Before shipping on the target phone:
 - [ ] Disable network; play, pause, resume, seek and advance. Compare source and stored file digests for an authorized test import. Read source properties and active session rate separately.
 - [ ] Create/edit a playlist, favorite a song, review history, reorder a repeated song in the queue, exercise all repeat/shuffle states and timer expiry. Remove the current track and reopen the app; verify paused restoration and intact originals.
 - [ ] Lock the display and use Lock Screen and Control Center. Test interruption/resume, wired disconnect without speaker leakage, Bluetooth and AirPlay changes, and sleep timer expiry while locked.
-- [ ] Check VoiceOver, large Dynamic Type, light/dark appearance, responsiveness, storage failure, memory and energy on a representative library.
+- [ ] Check VoiceOver, large Dynamic Type, light/dark appearance, responsiveness, storage failure, peak memory on a large embedded cover and sustained energy on a representative library.
 
 There is no verified gapless, ReplayGain, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
 

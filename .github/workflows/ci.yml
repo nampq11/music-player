@@ -61,11 +61,12 @@ jobs:
           assert (app / info["CFBundleExecutable"]).is_file()
           assert "audio" in info["UIBackgroundModes"]
           assert "iPhoneOS" in info["CFBundleSupportedPlatforms"]
-          icons = info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconFiles", [])
-          icons = icons or info.get("CFBundleIconFiles", [])
-          assert icons and any(app.glob("*.png")), "Missing home screen icon"
-          with (app / "PrivacyInfo.xcprivacy").open("rb") as f:
-              assert plistlib.load(f)["NSPrivacyTracking"] is False
+          # xtool 1.26 writes the documented singular icon key and copies the named PNG to the root.
+          assert info.get("CFBundleIconFile") == "AppIcon", "Missing icon reference"
+          assert (app / "AppIcon.png").read_bytes() == pathlib.Path("Resources/AppIcon.png").read_bytes()
+          manifest = app / "PrivacyInfo.xcprivacy"
+          assert manifest.read_bytes() == pathlib.Path("Resources/PrivacyInfo.xcprivacy").read_bytes()
+          assert plistlib.loads(manifest.read_bytes())["NSPrivacyTracking"] is False
           PY
       - name: Exercise the real importer with a temporary silent file
         run: |
@@ -78,3 +79,41 @@ jobs:
           swiftc -swift-version 6 -target "$target" -parse-as-library -I "$build_dir" -L "$build_dir" -lPlayerCore \
             Sources/MusicPlayer/Core/AudioImport.swift scripts/check_native_import.swift -o "$build_dir/check-import"
           DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import"
+      - name: Find an already installed iOS 27 simulator runtime
+        id: simulator
+        run: |
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/runtimes.json"
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          data = json.loads((Path(os.environ["RUNNER_TEMP"]) / "runtimes.json").read_text())
+          runtimes = [r for r in data["runtimes"] if r.get("isAvailable")
+                      and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-27-")]
+          if runtimes:
+              runtime = max(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  print("runtime=" + runtime["identifier"], file=f)
+          else:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  print("Simulator launch not run: no installed iOS 27 runtime.", file=f)
+          PYTHON
+      - name: Install and launch on a fresh iPhone 15 simulator
+        if: steps.simulator.outputs.runtime != ''
+        env:
+          IOS_RUNTIME: ${{ steps.simulator.outputs.runtime }}
+        run: |
+          device="$(xcrun simctl create MusicPlayerSmoke com.apple.CoreSimulator.SimDeviceType.iPhone-15 "$IOS_RUNTIME")"
+          trap 'xcrun simctl delete "$device" >/dev/null || true' EXIT
+          xcrun simctl boot "$device"
+          xtool dev build --triple "$(uname -m)-apple-ios-simulator"
+          xcrun simctl bootstatus "$device" -b
+          app="xtool/MusicPlayer.app"
+          xcrun simctl install "$device" "$app"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+          launch="$(xcrun simctl launch "$device" "$bundle_id")"
+          pid="${launch##*: }"
+          [[ "$pid" =~ ^[0-9]+$ ]]
+          sleep 4
+          kill -0 "$pid"
+          xcrun simctl get_app_container "$device" "$bundle_id" data >/dev/null
+          echo "Fresh iPhone 15 simulator install and launch passed ($IOS_RUNTIME); no audio was played." >> "$GITHUB_STEP_SUMMARY"
