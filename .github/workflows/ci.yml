@@ -50,17 +50,19 @@ jobs:
             swift test --package-path Packages/PlayerCore --scratch-path /tmp/core-build
 
   ios:
-    needs: portable
+    # Queue the scarce Apple runner while portable checks execute independently.
     # Standard runner with Apple's iOS 27 SDK; no IDE, project or signing account.
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-    timeout-minutes: 15
+    # Allow runner allocation delays; bound actual work at each expensive step.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install pinned xtool CLI
+        timeout-minutes: 5
         working-directory: ${{ runner.temp }}
         run: |
           curl --fail --location --silent --show-error --retry 2 \
@@ -69,6 +71,7 @@ jobs:
           ditto -x -k xtool.zip .
           echo "$RUNNER_TEMP/xtool.app/Contents/Resources/bin" >> "$GITHUB_PATH"
       - name: Build unsigned iPhone app and inspect the bundle
+        timeout-minutes: 12
         run: |
           swift --version
           xcrun --sdk iphoneos --show-sdk-version
@@ -91,6 +94,7 @@ jobs:
           assert plistlib.loads(manifest.read_bytes())["NSPrivacyTracking"] is False
           PY
       - name: Exercise the real importer with a temporary silent file
+        timeout-minutes: 5
         run: |
           build_dir="$(mktemp -d)"
           trap 'rm -rf "$build_dir"' EXIT
@@ -105,6 +109,7 @@ jobs:
           DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import" --preview-library \
             "$RUNNER_TEMP/ui-preview-library" "$build_dir/preview.jpg"
       - name: Select a compatible installed iOS 27 simulator
+        timeout-minutes: 3
         id: simulator
         run: |
           python3 - <<'PYTHON'
@@ -144,6 +149,7 @@ jobs:
                   print("Simulator launch not run: no compatible installed iOS 27 iPhone/runtime pair.", file=f)
           PYTHON
       - name: Install and launch on the selected iPhone simulator
+        timeout-minutes: 15
         if: steps.simulator.outputs.device != ''
         env:
           IOS_RUNTIME: ${{ steps.simulator.outputs.runtime }}
@@ -186,6 +192,7 @@ jobs:
           xcrun simctl io "$device" screenshot "$screenshots/library-dark.png"
           echo "Fresh $SIM_NAME simulator install, launch and paused-library screenshot capture passed ($IOS_RUNTIME); no audio was played." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload simulator UI previews
+        timeout-minutes: 5
         if: steps.simulator.outputs.device != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
