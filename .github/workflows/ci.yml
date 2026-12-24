@@ -1,0 +1,64 @@
+name: Verify Music Player
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check_source.py
+      - name: Test PlayerCore with Swift 6.4.4 on Ubuntu 24.04
+        run: |
+          docker run --rm --network none \
+            --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src \
+            swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64 \
+            swift test --package-path Packages/PlayerCore --scratch-path /tmp/core-build
+
+  ios:
+    needs: portable
+    # Standard runner with Apple's iOS 27 SDK; no IDE, project or signing account.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned xtool CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --silent --show-error --retry 2 \
+            -o xtool.zip https://github.com/xtool-org/xtool/releases/download/1.26.0/xtool.app.zip
+          echo '19f1a14f029c3df798c9b203779c67cfb87eafe6191ad89fa8d8f2155da28329  xtool.zip' | shasum -a 256 --check
+          ditto -x -k xtool.zip .
+          echo "$RUNNER_TEMP/xtool.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+      - name: Build unsigned iPhone app and inspect the bundle
+        run: |
+          swift --version
+          xcrun --sdk iphoneos --show-sdk-version
+          xtool --version
+          xtool dev build
+          python3 - <<'PY'
+          import pathlib, plistlib
+          app = pathlib.Path("xtool/MusicPlayer.app")
+          with (app / "Info.plist").open("rb") as f:
+              info = plistlib.load(f)
+          assert (app / info["CFBundleExecutable"]).is_file()
+          assert "audio" in info["UIBackgroundModes"]
+          assert "iPhoneOS" in info["CFBundleSupportedPlatforms"]
+          PY
