@@ -8,7 +8,8 @@ import PlayerCore
 final class PlaybackService {
     private(set) var queue = PlaybackQueue()
     private(set) var isPlaying = false
-    private(set) var playbackRequested = false
+    private var intent: PlaybackIntent = .paused
+    var playbackRequested: Bool { intent.isRequested }
     private(set) var position: Double = 0
     private(set) var outputSampleRate: Double?
     private(set) var sleepDeadline: Date?
@@ -18,14 +19,15 @@ final class PlaybackService {
     @ObservationIgnored private let bindings = PlaybackBindings()
     @ObservationIgnored private var resolveURL: (@MainActor (Track) -> URL?)?
     @ObservationIgnored private var onFirstPlay: (@MainActor (UUID) -> Void)?
-    @ObservationIgnored private var checkpointURL: URL?
-    @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var checkpointStore: PlaybackCheckpointStore?
+    @ObservationIgnored private var savedGeneration: UUID?
+    @ObservationIgnored private var queueDirty = false
+    @ObservationIgnored private var positionDirty = false
     @ObservationIgnored private var lastSave = ContinuousClock.now
     @ObservationIgnored private var itemID = UUID()
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var seekID: UUID?
     @ObservationIgnored private var recorded = false
-    @ObservationIgnored private var interrupted = false
     @ObservationIgnored private var sessionActive = false
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
 
@@ -45,16 +47,14 @@ final class PlaybackService {
                                                        appropriateFor: nil, create: true)
                 .appendingPathComponent("MusicPlayer", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = directory.appendingPathComponent("playback.json")
-            do {
-                let data = try Data(contentsOf: url)
-                let saved = try JSONDecoder().decode(PlaybackBookmark.self, from: data).restore(using: tracks)
+            let store = PlaybackCheckpointStore(directory: directory)
+            if let saved = try store.restore(using: tracks) {
                 queue = saved.queue
                 loadCurrent(playing: false, at: saved.position)
-            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-                // First launch: there is no playback state to restore.
+                savedGeneration = saved.generation
+                queueDirty = saved.requiresSnapshot
             }
-            checkpointURL = url
+            checkpointStore = store
         } catch {
             // Do not overwrite a corrupt or temporarily unreadable checkpoint.
             errorMessage = "Playback state could not be opened. You can still play your library."
@@ -64,43 +64,43 @@ final class PlaybackService {
     func select(_ track: Track, from tracks: [Track]) {
         guard tracks.contains(where: { $0.id == track.id }) else { return }
         queue.replace(with: tracks, startingAt: track.id)
-        loadCurrent(playing: true)
-        checkpointChange()
+        checkpointQueueChange(loadPlaying: true)
     }
 
     func selectEntry(_ id: UUID) {
         guard queue.selectEntry(id) != nil else { return }
-        loadCurrent(playing: true)
-        checkpointChange()
+        checkpointQueueChange(loadPlaying: true)
     }
 
     func enqueue(_ track: Track) {
         let wasEmpty = queue.entries.isEmpty
         queue.enqueue(track)
-        if wasEmpty { loadCurrent(playing: false) }
-        checkpointChange()
+        checkpointQueueChange(loadPlaying: wasEmpty ? false : nil)
     }
 
     func removeEntry(_ id: UUID) {
         let old = queue.currentEntryID
+        let count = queue.entries.count
         queue.removeEntry(id)
-        if old != queue.currentEntryID { loadCurrent(playing: playbackRequested) }
-        checkpointChange()
+        guard queue.entries.count != count else { return }
+        checkpointQueueChange(loadPlaying: old != queue.currentEntryID ? playbackRequested : nil)
     }
 
     func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        let previous = queue.entries
         queue.move(fromOffsets: offsets, toOffset: destination)
-        checkpointChange()
+        guard queue.entries != previous else { return }
+        checkpointQueueChange()
     }
 
     func toggleShuffle() {
         queue.toggleShuffle()
-        checkpointChange()
+        checkpointQueueChange()
     }
 
     func cycleRepeatMode() {
         queue.cycleRepeatMode()
-        checkpointChange()
+        checkpointQueueChange()
     }
 
     func reconcile(with tracks: [Track]) {
@@ -108,34 +108,32 @@ final class PlaybackService {
         let entries = queue.entries
         queue.reconcile(with: tracks)
         guard queue.entries != entries else { return }
-        if old != queue.currentEntryID { loadCurrent(playing: playbackRequested) }
-        checkpointChange()
+        checkpointQueueChange(loadPlaying: old != queue.currentEntryID ? playbackRequested : nil)
     }
 
     func next() {
         guard queue.next() != nil else { return }
-        loadCurrent(playing: playbackRequested)
-        checkpointChange()
+        checkpointQueueChange(loadPlaying: playbackRequested)
     }
 
     func previous() {
         if position > 3 || queue.previous() == nil {
             seek(to: 0)
         } else {
-            loadCurrent(playing: playbackRequested)
-            checkpointChange()
+            checkpointQueueChange(loadPlaying: playbackRequested)
         }
     }
 
     func play() {
-        guard currentTrack != nil, !interrupted else { return }
+        guard currentTrack != nil else { return }
         if !hasPlayableItem {
             loadCurrent(playing: true, at: position)
             return
         }
-        playbackRequested = true
+        intent.requestPlay()
         if duration > 0, position >= duration {
             recorded = false
+            queueDirty = true // Restarting the same occurrence begins a new generation.
             seek(to: 0)
         } else {
             applyIntentWhenReady()
@@ -143,7 +141,7 @@ final class PlaybackService {
     }
 
     func pause() {
-        playbackRequested = false
+        intent.pause()
         player.pause()
         isPlaying = false
         deactivateSession()
@@ -160,8 +158,10 @@ final class PlaybackService {
         position = max(0, min(seconds, duration))
         pendingSeek = position
         seekID = nil
+        positionDirty = true
         applyIntentWhenReady()
-        checkpointChange()
+        saveState()
+        bindings.publish(self)
     }
 
     func setSleepTimer(minutes: Int?) {
@@ -180,19 +180,25 @@ final class PlaybackService {
     }
 
     func saveState() {
-        guard dirty, let checkpointURL else { return }
+        guard queueDirty || positionDirty, let checkpointStore else { return }
         lastSave = .now
         do {
-            let bookmark = PlaybackBookmark(queue: queue, position: position)
-            try JSONEncoder().encode(bookmark).write(to: checkpointURL, options: .atomic)
-            dirty = false
+            if queueDirty || savedGeneration == nil {
+                savedGeneration = try checkpointStore.saveQueue(queue, position: position)
+                queueDirty = false
+            } else if let generation = savedGeneration, let entryID = queue.currentEntryID {
+                try checkpointStore.savePosition(generation: generation, entryID: entryID, position: position)
+            }
+            positionDirty = false
         } catch {
             errorMessage = "Playback position could not be saved. Check available storage."
         }
     }
 
-    private func checkpointChange() {
-        dirty = true
+    private func checkpointQueueChange(loadPlaying: Bool? = nil) {
+        // Mark dirty before replacing the item: a failed load may itself save when pausing.
+        queueDirty = true
+        if let loadPlaying { loadCurrent(playing: loadPlaying) }
         saveState()
         bindings.publish(self)
     }
@@ -205,7 +211,7 @@ final class PlaybackService {
         seekID = nil
         recorded = false
         isPlaying = false
-        playbackRequested = playing && !interrupted
+        if playing { intent.requestPlay() } else { intent.pause() }
         position = min(max(0, start), duration)
         pendingSeek = position > 0 ? position : nil
         guard let track = currentTrack else {
@@ -263,7 +269,7 @@ final class PlaybackService {
             }
             return
         }
-        guard playbackRequested, !interrupted else { return }
+        guard playbackRequested else { return }
         do {
             if !sessionActive {
                 let session = AVAudioSession.sharedInstance()
@@ -274,7 +280,7 @@ final class PlaybackService {
             }
             player.play()
         } catch {
-            errorMessage = "Audio output is unavailable. Check the current output and try again."
+            errorMessage = "Audio output is unavailable. Wait for the interruption to finish or check the current output, then tap Play again."
             pause()
         }
     }
@@ -295,7 +301,7 @@ final class PlaybackService {
             let updated = max(0, min(seconds, duration))
             if updated != position {
                 position = updated
-                dirty = true
+                positionDirty = true
             }
         }
         if isPlaying, lastSave.duration(to: .now) >= .seconds(15) { saveState() }
@@ -308,17 +314,16 @@ final class PlaybackService {
         let now = player.currentTime().seconds
         if end.isFinite, now.isFinite, now + 0.5 < end { return }
         if queue.advanceAfterEnd() != nil {
-            loadCurrent(playing: true)
-            checkpointChange()
+            checkpointQueueChange(loadPlaying: true)
         } else {
             position = duration
-            dirty = true
+            positionDirty = true
             pause()
         }
     }
 
     func interruptionBegan() {
-        interrupted = true
+        intent.interruptionBegan()
         player.pause()
         sessionActive = false
         outputSampleRate = nil
@@ -328,9 +333,7 @@ final class PlaybackService {
     }
 
     func interruptionEnded(shouldResume: Bool) {
-        guard interrupted else { return }
-        interrupted = false
-        if shouldResume && playbackRequested { play() } else { pause() }
+        if intent.interruptionEnded(shouldResume: shouldResume) { play() }
     }
 
     func routeChanged(_ reason: UInt?) {

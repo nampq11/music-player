@@ -153,14 +153,17 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
     }
 
     private let version: Int
+    // A missing generation denotes a valid checkpoint from the previous format.
+    public let generation: UUID?
     private let entries: [Reference]
     private let selected: UUID?
     private let originalOrder: [UUID]?
     private let repeatMode: RepeatMode
     private let seconds: Double
 
-    public init(queue: PlaybackQueue, position: Double) {
+    public init(queue: PlaybackQueue, position: Double, generation: UUID = UUID()) {
         version = 1
+        self.generation = generation
         entries = queue.entries.map { Reference(id: $0.id, trackID: $0.track.id) }
         selected = queue.currentEntryID
         originalOrder = queue.unshuffledOrder
@@ -168,7 +171,8 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
         seconds = position.isFinite ? max(0, position) : 0
     }
 
-    public func restore(using tracks: [Track]) throws -> (queue: PlaybackQueue, position: Double) {
+    public func restore(using tracks: [Track], progress: PlaybackProgress? = nil) throws
+        -> (queue: PlaybackQueue, position: Double, requiresSnapshot: Bool) {
         let ids = Set(entries.map(\.id))
         guard version == 1, ids.count == entries.count, seconds.isFinite, seconds >= 0,
               (selected.map(ids.contains) ?? entries.isEmpty),
@@ -181,7 +185,30 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
         let current = entries[index...].first { available.contains($0.id) }?.id ?? known.last?.id
         let queue = PlaybackQueue(entries: known, selected: current, mode: repeatMode,
                                   originalOrder: originalOrder?.filter(available.contains))
-        return (queue, current == selected ? min(seconds, queue.current?.duration ?? 0) : 0)
+        let duration = queue.current?.duration ?? 0
+        let fallback = current == selected ? min(seconds, duration) : 0
+        let position: Double
+        if let progress, let generation, generation == progress.generation,
+           current == selected, current == progress.entryID,
+           progress.seconds.isFinite, progress.seconds >= 0, progress.seconds <= duration {
+            position = progress.seconds
+        } else {
+            position = fallback
+        }
+        return (queue, position, generation == nil || known.count != entries.count)
+    }
+}
+
+/// A position-only checkpoint belongs to one successfully committed queue generation and occurrence.
+public struct PlaybackProgress: Codable, Equatable, Sendable {
+    public let generation: UUID
+    public let entryID: UUID
+    public let seconds: Double
+
+    public init(generation: UUID, entryID: UUID, seconds: Double) {
+        self.generation = generation
+        self.entryID = entryID
+        self.seconds = seconds
     }
 }
 

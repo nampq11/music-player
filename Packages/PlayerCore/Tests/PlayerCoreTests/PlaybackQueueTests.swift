@@ -146,3 +146,190 @@ private func track(_ title: String) -> Track {
         #expect(throws: (any Error).self) { try invalid.restore(using: [a]) }
     }
 }
+
+@Test func interruptedPlaybackCanBeExplicitlyRequestedWithoutAnEndNotification() {
+    var intent = PlaybackIntent.paused
+    intent.requestPlay()
+    intent.interruptionBegan()
+    #expect(!intent.isRequested)
+    #expect(intent == .interrupted)
+
+    // A call can suspend the app without a matching "ended" event.
+    intent.requestPlay()
+    #expect(intent.isRequested)
+    // A late recommendation must not cancel or restart a newer explicit request.
+    let lateResume = intent.interruptionEnded(shouldResume: false)
+    #expect(!lateResume)
+    #expect(intent.isRequested)
+
+    // A denied audio-session activation is handled as a pause in the service.
+    intent.pause()
+    #expect(!intent.isRequested)
+    intent.requestPlay()
+    #expect(intent.isRequested)
+}
+
+@Test func userPauseOrSleepTimerSupersedesPendingAutomaticResume() {
+    var intent = PlaybackIntent.requested
+    intent.interruptionBegan()
+    intent.pause()
+    let resumeAfterPause = intent.interruptionEnded(shouldResume: true)
+    #expect(!resumeAfterPause)
+    #expect(intent == .paused)
+}
+
+@Test func interruptionEndRespectsPriorIntentAndSystemRecommendation() {
+    var intent = PlaybackIntent.requested
+    intent.interruptionBegan()
+    intent.interruptionBegan()
+    let recommendedResume = intent.interruptionEnded(shouldResume: true)
+    #expect(recommendedResume)
+    #expect(intent.isRequested)
+    intent.interruptionBegan()
+    let deniedResume = intent.interruptionEnded(shouldResume: false)
+    #expect(!deniedResume)
+    #expect(intent == .paused)
+    intent.interruptionBegan()
+    let initiallyPausedResume = intent.interruptionEnded(shouldResume: true)
+    #expect(!initiallyPausedResume)
+    #expect(intent == .paused)
+}
+
+@Test func repeatedPositionWritesOnlyTouchTheSmallCheckpoint() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = PlaybackCheckpointStore(directory: directory)
+    let snapshot = directory.appendingPathComponent("playback.json")
+    let progress = directory.appendingPathComponent("playback-position.json")
+    let a = track("A")
+    var queue = PlaybackQueue()
+    for _ in 0..<10_000 { queue.enqueue(a) }
+    let generation = try store.saveQueue(queue, position: 3)
+    let entryID = try #require(queue.currentEntryID)
+    let snapshotBytes = try Data(contentsOf: snapshot)
+    // A sentinel modification time detects any accidental rewrite even with identical bytes.
+    let sentinel = Date(timeIntervalSince1970: 1_000_000)
+    try FileManager.default.setAttributes([.modificationDate: sentinel], ofItemAtPath: snapshot.path)
+    for position in [10.0, 20, 30] {
+        try store.savePosition(generation: generation, entryID: entryID, position: position)
+    }
+    let after = try FileManager.default.attributesOfItem(atPath: snapshot.path)[.modificationDate] as? Date
+    #expect(after == sentinel)
+    #expect(try Data(contentsOf: snapshot) == snapshotBytes)
+    #expect(try Data(contentsOf: progress).count < 200)
+    let restored = try #require(try store.restore(using: [a]))
+    #expect(restored.position == 30)
+    #expect(restored.queue.entries == queue.entries)
+    #expect(restored.generation == generation)
+    #expect(!restored.requiresSnapshot)
+}
+
+@Test func stalePositionCannotOverrideANewSelectionQueueOrRepeatIteration() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = PlaybackCheckpointStore(directory: directory)
+    let a = track("A"), b = track("B")
+    var queue = PlaybackQueue()
+    queue.replace(with: [a, b], startingAt: a.id)
+    queue.cycleRepeatMode()
+    queue.cycleRepeatMode()
+    let oldGeneration = try store.saveQueue(queue, position: 4)
+    let current = try #require(queue.currentEntryID)
+    try store.savePosition(generation: oldGeneration, entryID: current, position: 42)
+    #expect(try store.restore(using: [a, b])?.position == 42)
+
+    // Repeat One reloads the same occurrence, yet must not restore old progress.
+    _ = queue.advanceAfterEnd()
+    #expect(queue.currentEntryID == current)
+    let repeatGeneration = try store.saveQueue(queue, position: 0)
+    #expect(repeatGeneration != oldGeneration)
+    #expect(try store.restore(using: [a, b])?.position == 0)
+    try store.savePosition(generation: repeatGeneration, entryID: current, position: 9)
+    queue.enqueue(a)
+    let changedGeneration = try store.saveQueue(queue, position: 11)
+    #expect(try store.restore(using: [a, b])?.position == 11)
+    try store.savePosition(generation: changedGeneration, entryID: current, position: 20)
+    queue.next()
+    let selectedGeneration = try store.saveQueue(queue, position: 1)
+    #expect(try store.restore(using: [a, b])?.position == 1)
+    // Even a matched generation cannot apply another occurrence's position.
+    try store.savePosition(generation: selectedGeneration, entryID: current, position: 20)
+    #expect(try store.restore(using: [a, b])?.position == 1)
+    let selectedID = try #require(queue.currentEntryID)
+    try store.savePosition(generation: selectedGeneration, entryID: selectedID, position: 35)
+    let reduced = try #require(try store.restore(using: [a]))
+    #expect(reduced.position == 0)
+    #expect(reduced.requiresSnapshot)
+    #expect(reduced.queue.current?.id == a.id)
+}
+
+@Test func legacySnapshotsAndInvalidProgressFallBackWithoutDamagingTheQueue() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = PlaybackCheckpointStore(directory: directory)
+    let snapshot = directory.appendingPathComponent("playback.json")
+    let progress = directory.appendingPathComponent("playback-position.json")
+    let a = track("A")
+    var queue = PlaybackQueue()
+    queue.enqueue(a)
+    let current = try #require(queue.currentEntryID)
+    let generation = try store.saveQueue(queue, position: 5)
+    for position in [-1.0, 61] {
+        try store.savePosition(generation: generation, entryID: current, position: position)
+        #expect(try store.restore(using: [a])?.position == 5)
+    }
+    try Data("broken".utf8).write(to: progress)
+    #expect(try store.restore(using: [a])?.position == 5)
+    // A prior v1 bookmark without a generation remains readable.
+    var old = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: snapshot)) as? [String: Any])
+    old.removeValue(forKey: "generation")
+    try JSONSerialization.data(withJSONObject: old).write(to: snapshot)
+    try store.savePosition(generation: generation, entryID: current, position: 42)
+    let restored = try #require(try store.restore(using: [a]))
+    #expect(restored.position == 5 && restored.generation == nil && restored.requiresSnapshot)
+    #expect(restored.queue.entries == queue.entries)
+}
+
+@Test func checkpointsRequireRegularFilesAndBoundOptionalProgress() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let files = FileManager.default
+    try files.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: directory) }
+    let store = PlaybackCheckpointStore(directory: directory)
+    let snapshot = directory.appendingPathComponent("playback.json")
+    let progress = directory.appendingPathComponent("playback-position.json")
+    let external = directory.appendingPathComponent("external.json")
+    let a = track("A")
+    #expect(try store.restore(using: [a]) == nil)
+    var queue = PlaybackQueue()
+    queue.enqueue(a)
+    let generation = try store.saveQueue(queue, position: 5)
+    let current = try #require(queue.currentEntryID)
+    try store.savePosition(generation: generation, entryID: current, position: 42)
+    let valid = try Data(contentsOf: progress)
+    try (valid + Data(repeating: 32, count: 1024)).write(to: progress)
+    #expect(try store.restore(using: [a])?.position == 5)
+
+    try valid.write(to: external)
+    try files.removeItem(at: progress)
+    try files.createSymbolicLink(at: progress, withDestinationURL: external)
+    #expect(try store.restore(using: [a])?.position == 5)
+    #expect(try Data(contentsOf: external) == valid)
+    try files.removeItem(at: progress)
+    try files.createDirectory(at: progress, withIntermediateDirectories: false)
+    #expect(try store.restore(using: [a])?.position == 5)
+
+    // A failed or unsafe structural checkpoint cannot be treated as an empty library.
+    try files.removeItem(at: progress)
+    try files.moveItem(at: snapshot, to: directory.appendingPathComponent("backup.json"))
+    try files.createSymbolicLink(at: snapshot, withDestinationURL: directory.appendingPathComponent("backup.json"))
+    #expect(throws: (any Error).self) { try store.restore(using: [a]) }
+    try files.removeItem(at: snapshot)
+    try files.createDirectory(at: snapshot, withIntermediateDirectories: false)
+    try valid.write(to: progress)
+    #expect(throws: (any Error).self) { try store.saveQueue(queue, position: 0) }
+    #expect(try Data(contentsOf: progress) == valid)
+}
