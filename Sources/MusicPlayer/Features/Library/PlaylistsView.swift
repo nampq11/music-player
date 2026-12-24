@@ -4,40 +4,119 @@ import SwiftUI
 
 struct PlaylistsView: View {
     @Environment(LibraryStore.self) private var library
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var creating = false
     @State private var name = ""
 
     var body: some View {
-        List {
-            SavedCollections()
-            Section("Your playlists") {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                featuredCollections
+                    .padding(.bottom, 24)
+
+                Text("Your playlists")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 8)
+
                 if library.playlists.isEmpty {
-                    Button {
-                        beginCreating()
-                    } label: {
+                    Button(action: beginCreating) {
                         Label("Create your first playlist", systemImage: "plus")
+                            .frame(minHeight: 44)
                     }
                 } else {
-                    ForEach(library.playlists) { playlist in
-                        NavigationLink {
-                            PlaylistDetail(id: playlist.id)
-                        } label: {
-                            LabeledContent(playlist.name, value: "\(playlist.trackIDs.count)")
-                                .accessibilityLabel("\(playlist.name), \(playlist.trackIDs.count) songs")
-                        }
-                    }
+                    playlistRows
                 }
+
+                NavigationLink {
+                    HistoryView()
+                } label: {
+                    HStack {
+                        Text("Playback history")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .padding(.top, 12)
             }
+            .padding()
         }
+        .buttonStyle(.plain)
         .navigationTitle("Playlists")
         .toolbar {
-            Button(action: beginCreating) { Label("New playlist", systemImage: "plus") }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: beginCreating) { Label("New playlist", systemImage: "plus") }
+            }
         }
         .alert("New Playlist", isPresented: $creating) {
             TextField("Playlist name", text: $name)
             Button("Cancel", role: .cancel) {}
             Button("Create") { _ = library.createPlaylist(named: name) }
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private var featuredCollections: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2)
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+            collectionCard(.favorites, symbol: "heart", count: library.favoriteIDs.count, color: .tint)
+            collectionCard(
+                .recent, symbol: "clock", count: Set(library.history.lazy.map(\.trackID)).count, color: .teal)
+        }
+    }
+
+    private func collectionCard(_ kind: CollectionKind, symbol: String, count: Int, color: some ShapeStyle) -> some View
+    {
+        NavigationLink {
+            SongCollection(kind: kind)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.title3)
+                    .foregroundStyle(color)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 12)
+                Text(kind.title).font(.headline)
+                Text(songCountLabel(count)).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+            .padding(14)
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var playlistRows: some View {
+        let artwork = Dictionary(
+            uniqueKeysWithValues: library.tracks.lazy.filter { $0.artworkAvailable == true }.map { ($0.id, $0) })
+        return ForEach(library.playlists) { playlist in
+            HStack(spacing: 4) {
+                NavigationLink {
+                    PlaylistDetail(id: playlist.id)
+                } label: {
+                    let cover = artwork.isEmpty ? nil : playlist.trackIDs.lazy.compactMap { artwork[$0] }.first
+                    HStack(spacing: 12) {
+                        CoverArt(url: cover.flatMap { library.artworkURL(for: $0) }, placeholder: "music.note.list")
+                            .frame(width: 56, height: 56)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(playlist.name).font(.headline)
+                            Text(songCountLabel(playlist.trackIDs.count)).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                }
+                PlaylistActions(playlist: playlist)
+            }
+            .padding(.vertical, 6)
+            Divider().accessibilityHidden(true)
         }
     }
 
@@ -52,10 +131,6 @@ private struct PlaylistDetail: View {
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dismiss) private var dismiss
-    @State private var renaming = false
-    @State private var deleting = false
-    @State private var name = ""
-
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
             let byID = Dictionary(uniqueKeysWithValues: library.tracks.map { ($0.id, $0) })
@@ -81,42 +156,53 @@ private struct PlaylistDetail: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if songs.count > 1 { EditButton() }
-                    Menu {
-                        Button {
-                            name = playlist.name
-                            renaming = true
-                        } label: {
-                            Label("Rename Playlist…", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            deleting = true
-                        } label: {
-                            Label("Delete Playlist…", systemImage: "trash")
-                        }
-                    } label: {
-                        Label("Playlist actions", systemImage: "ellipsis.circle")
-                    }
+                    PlaylistActions(playlist: playlist) { dismiss() }
                 }
-            }
-            .alert("Rename Playlist", isPresented: $renaming) {
-                TextField("Playlist name", text: $name)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { library.renamePlaylist(id, to: name) }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .confirmationDialog(
-                "Delete “\(playlist.name)”?", isPresented: $deleting,
-                titleVisibility: .visible
-            ) {
-                Button("Delete Playlist", role: .destructive) {
-                    library.deletePlaylist(id)
-                    if !library.playlists.contains(where: { $0.id == id }) { dismiss() }
-                }
-            } message: {
-                Text("The songs will stay in your library.")
             }
         } else {
             ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list")
+        }
+    }
+}
+
+private struct PlaylistActions: View {
+    let playlist: Playlist
+    var didDelete: () -> Void = {}
+    @Environment(LibraryStore.self) private var library
+    @State private var renaming = false
+    @State private var deleting = false
+    @State private var name = ""
+
+    var body: some View {
+        Menu {
+            Button("Rename Playlist…", systemImage: "pencil") {
+                name = playlist.name
+                renaming = true
+            }
+            Button("Delete Playlist…", systemImage: "trash", role: .destructive) { deleting = true }
+        } label: {
+            Image(systemName: "ellipsis")
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Actions for \(playlist.name)")
+        .alert("Rename Playlist", isPresented: $renaming) {
+            TextField("Playlist name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { library.renamePlaylist(playlist.id, to: name) }
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .confirmationDialog(
+            "Delete “\(playlist.name)”?", isPresented: $deleting,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Playlist", role: .destructive) {
+                library.deletePlaylist(playlist.id)
+                if !library.playlists.contains(where: { $0.id == playlist.id }) { didDelete() }
+            }
+        } message: {
+            Text("The songs will stay in your library.")
         }
     }
 }
