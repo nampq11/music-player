@@ -182,3 +182,23 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     #expect(throws: CatalogError.invalidIndex) { try files.discard(song) }
     #expect(try Data(contentsOf: original) == bytes)
 }
+
+@Test func artworkIsReadBackOnlyFromBoundedRegularFiles() throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let files = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let image = files.artworkURL(for: fixture().id)
+    #expect(LibraryStorage.artworkData(at: image) == nil)
+    let bytes = Data([1, 2, 3])
+    try bytes.write(to: image)
+    #expect(LibraryStorage.artworkData(at: image, maxBytes: 3) == bytes)
+    #expect(LibraryStorage.artworkData(at: image, maxBytes: 2) == nil)
+    let original = tmp.appendingPathComponent("original")
+    try Data([4, 5]).write(to: original)
+    try FileManager.default.removeItem(at: image)
+    try FileManager.default.createSymbolicLink(at: image, withDestinationURL: original)
+    #expect(LibraryStorage.artworkData(at: image) == nil)
+    try FileManager.default.removeItem(at: image)
+    try FileManager.default.createDirectory(at: image, withIntermediateDirectories: false)
+    #expect(LibraryStorage.artworkData(at: image) == nil)
+}

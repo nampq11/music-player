@@ -69,15 +69,12 @@ private struct PlaylistDetail: View {
                 if songs.isEmpty {
                     Text("No songs in this playlist.").foregroundStyle(.secondary)
                 } else {
+                    let move: (IndexSet, Int) -> Void = { library.moveTracks(in: id, fromOffsets: $0, toOffset: $1) }
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, track in
                         SongRow(track: track, playlistID: id) { playback.select(track, from: songs) }
-                            .moveActions(index: index, count: songs.count) { source, destination in
-                                library.moveTracks(in: id, fromOffsets: source, toOffset: destination)
-                            }
+                            .moveActions(index: index, count: songs.count, move: move)
                     }
-                    .onMove { source, destination in
-                        library.moveTracks(in: id, fromOffsets: source, toOffset: destination)
-                    }
+                    .onMove(perform: move)
                 }
             }
             .navigationTitle(playlist.name)
@@ -130,11 +127,7 @@ private struct PlaylistMembership: View {
     @State private var query = ""
 
     var body: some View {
-        let songs = SongOrder.title.sorted(
-            library.tracks.filter { track in
-                query.isEmpty
-                    || [track.title, track.artist, track.album].contains { $0.localizedCaseInsensitiveContains(query) }
-            })
+        let songs = SongOrder.title.sorted(library.tracks.filter { query.isEmpty || $0.matches(query) })
         Group {
             if let playlist = library.playlists.first(where: { $0.id == id }) {
                 if library.tracks.isEmpty {

@@ -159,14 +159,7 @@ struct CoverArt: View {
             image = nil
             guard let url else { return }
             // The store supplies a bounded, local thumbnail, not the original attachment.
-            let data = await Task.detached(priority: .utility) { () -> Data? in
-                guard
-                    let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                    info.isRegularFile == true, info.isSymbolicLink != true,
-                    let size = info.fileSize, size <= 2 * 1024 * 1024
-                else { return nil }
-                return try? Data(contentsOf: url)
-            }.value
+            let data = await Task.detached(priority: .utility) { LibraryStorage.artworkData(at: url) }.value
             guard !Task.isCancelled, let data else { return }
             image = UIImage(data: data)
         }

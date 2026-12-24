@@ -10,7 +10,8 @@ final class LibraryStore {
     private(set) var isImporting = false
     var errorMessage: String?
 
-    var isAvailable: Bool { storage != nil }
+    /// Playback checkpoints are stored in the library's container, beside its index.
+    var checkpointDirectory: URL? { storage?.root }
     var tracks: [Track] { catalog.tracks }
     var playlists: [Playlist] { catalog.playlists }
     var favoriteIDs: Set<UUID> { catalog.favoriteIDs }

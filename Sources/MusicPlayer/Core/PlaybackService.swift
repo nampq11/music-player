@@ -36,7 +36,7 @@ final class PlaybackService {
     var hasPlayableItem: Bool { player.currentItem != nil && player.currentItem?.status != .failed }
 
     func attach(
-        tracks: [Track], resolveURL: @escaping @MainActor (Track) -> URL?,
+        tracks: [Track], checkpointDirectory: URL, resolveURL: @escaping @MainActor (Track) -> URL?,
         onFirstPlay: @escaping @MainActor (UUID) -> Void
     ) {
         guard self.resolveURL == nil else { return }
@@ -45,13 +45,7 @@ final class PlaybackService {
         bindings.connect(self, player: player)
 
         do {
-            let directory = try FileManager.default.url(
-                for: .applicationSupportDirectory, in: .userDomainMask,
-                appropriateFor: nil, create: true
-            )
-            .appendingPathComponent("MusicPlayer", isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let store = PlaybackCheckpointStore(directory: directory)
+            let store = PlaybackCheckpointStore(directory: checkpointDirectory)
             if let saved = try store.restore(using: tracks) {
                 queue = saved.queue
                 loadCurrent(playing: false, at: saved.position)

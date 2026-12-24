@@ -10,10 +10,10 @@ struct MusicPlayerApp: App {
         WindowGroup {
             LibraryView(library: library, playback: playback)
                 .onAppear {
-                    guard library.isAvailable else { return }
+                    guard let directory = library.checkpointDirectory else { return }
                     playback.attach(
-                        tracks: library.tracks, resolveURL: { library.fileURL(for: $0) },
-                        onFirstPlay: { library.recordPlay($0) })
+                        tracks: library.tracks, checkpointDirectory: directory,
+                        resolveURL: { library.fileURL(for: $0) }, onFirstPlay: { library.recordPlay($0) })
                 }
                 .onChange(of: library.tracks) { _, tracks in playback.reconcile(with: tracks) }
                 .onChange(of: scenePhase) { _, phase in

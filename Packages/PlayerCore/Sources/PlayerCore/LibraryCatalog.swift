@@ -56,9 +56,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             favoriteIDs.isSubset(of: ids),
             Set(playlists.map(\.id)).count == playlists.count,
             playlists.allSatisfy({ playlist in
-                Self.normalizedName(playlist.name) == playlist.name && !playlist.name.isEmpty
-                    && playlist.name.count <= 100 && playlist.name.rangeOfCharacter(from: .controlCharacters) == nil
-                    && Set(playlist.trackIDs).count == playlist.trackIDs.count
+                Self.isValidName(playlist.name) && Set(playlist.trackIDs).count == playlist.trackIDs.count
                     && Set(playlist.trackIDs).isSubset(of: ids)
             }),
             Set(playlists.map { Self.nameKey($0.name) }).count == playlists.count,
@@ -161,10 +159,15 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     private func acceptedName(_ proposed: String, excluding id: UUID?) throws -> String {
         let name = Self.normalizedName(proposed)
-        guard !name.isEmpty, name.count <= 100, name.rangeOfCharacter(from: .controlCharacters) == nil
-        else { throw CatalogError.invalidName }
+        guard Self.isValidName(name) else { throw CatalogError.invalidName }
         guard !playlists.contains(where: { $0.id != id && Self.nameKey($0.name) == Self.nameKey(name) })
         else { throw CatalogError.duplicateName }
         return name
+    }
+
+    /// A valid name is trimmed, 1 to 100 characters long and contains no control characters.
+    private static func isValidName(_ name: String) -> Bool {
+        normalizedName(name) == name && !name.isEmpty && name.count <= 100
+            && name.rangeOfCharacter(from: .controlCharacters) == nil
     }
 }

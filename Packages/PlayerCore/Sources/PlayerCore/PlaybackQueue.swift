@@ -99,7 +99,7 @@ public struct PlaybackQueue: Sendable {
             let selected = currentEntryID
             let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
             entries = order.compactMap { byID[$0] }
-            currentIndex = entries.firstIndex { $0.id == selected }
+            restoreSelection(to: selected)
             unshuffledOrder = nil
         } else if !entries.isEmpty {
             unshuffledOrder = entries.map(\.id)
@@ -113,7 +113,7 @@ public struct PlaybackQueue: Sendable {
         guard updated != entries else { return }
         let selected = currentEntryID
         entries = updated
-        currentIndex = entries.firstIndex { $0.id == selected }
+        restoreSelection(to: selected)
         // A deliberate reorder makes the visible sequence the new manual order.
         unshuffledOrder = nil
     }
@@ -127,7 +127,7 @@ public struct PlaybackQueue: Sendable {
         if selected == id {
             currentIndex = entries.isEmpty ? nil : min(index, entries.count - 1)
         } else {
-            currentIndex = entries.firstIndex { $0.id == selected }
+            restoreSelection(to: selected)
         }
     }
 
@@ -139,8 +139,12 @@ public struct PlaybackQueue: Sendable {
         let available = Set(entries.map(\.id))
         unshuffledOrder?.removeAll { !available.contains($0) }
         if entries.isEmpty { unshuffledOrder = nil }
-        let selected = next ?? entries.last?.id
-        currentIndex = entries.firstIndex { $0.id == selected }
+        restoreSelection(to: next ?? entries.last?.id)
+    }
+
+    /// A structural change re-finds the selected occurrence by its identity.
+    private mutating func restoreSelection(to id: UUID?) {
+        currentIndex = entries.firstIndex { $0.id == id }
     }
 }
 
@@ -220,8 +224,8 @@ public struct PlaybackProgress: Codable, Equatable, Sendable {
 extension PlaybackQueue {
     fileprivate init(entries: [QueueEntry], selected: UUID?, mode: RepeatMode, originalOrder: [UUID]?) {
         self.entries = entries
-        currentIndex = entries.firstIndex { $0.id == selected }
         repeatMode = mode
         unshuffledOrder = originalOrder
+        restoreSelection(to: selected)
     }
 }

@@ -46,6 +46,14 @@ private func track(_ title: String) -> Track {
     #expect(restored == original)
 }
 
+@Test func searchMatchesTitleArtistOrAlbumIgnoringCase() {
+    let song = Track(
+        fileName: "\(UUID()).flac", title: "Night Drive", artist: "Artist", album: "Album",
+        duration: 60, format: "FLAC", byteCount: 100)
+    #expect(song.matches(" drive") && song.matches("ARTIST") && song.matches("alb"))
+    #expect(!song.matches("morning") && !song.matches("  "))
+}
+
 @Test func duplicateOccurrencesSurviveEditsWithoutChangingThePlayingSong() throws {
     let a = track("A")
     let b = track("B")

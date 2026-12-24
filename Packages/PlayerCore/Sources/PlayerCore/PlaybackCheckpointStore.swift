@@ -22,7 +22,7 @@ public struct PlaybackCheckpointStore: Sendable {
                 throw CocoaError(.fileReadCorruptFile)
             }
             bytes = try Data(contentsOf: snapshot)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+        } catch let error where error.isMissingFile {
             return nil
         }
         // Another version's snapshot is left for that version, whatever else it contains.

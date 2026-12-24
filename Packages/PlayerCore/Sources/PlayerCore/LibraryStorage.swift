@@ -22,7 +22,7 @@ public struct LibraryStorage: Sendable {
             let values = try index.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
             guard values.isSymbolicLink != true, values.isRegularFile == true else { throw CatalogError.invalidIndex }
             return try JSONDecoder().decode(LibraryCatalog.self, from: Data(contentsOf: index))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+        } catch let error where error.isMissingFile {
             return LibraryCatalog()
         }
     }
@@ -46,6 +46,15 @@ public struct LibraryStorage: Sendable {
 
     public func artworkURL(for id: UUID) -> URL { artwork.appendingPathComponent("\(id.uuidString).jpg") }
 
+    /// Generated artwork is read back only while it remains a bounded, regular local file.
+    public static func artworkData(at url: URL, maxBytes: Int = 2 * 1024 * 1024) -> Data? {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+            values.isRegularFile == true, values.isSymbolicLink != true,
+            let size = values.fileSize, size <= maxBytes
+        else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
     /// Call only for a newly staged track or after its removal from the index was committed.
     public func discard(_ track: Track) throws {
         guard let original = audioURL(for: track) else { throw CatalogError.invalidIndex }
@@ -58,17 +67,14 @@ public struct LibraryStorage: Sendable {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CatalogError.invalidIndex }
             try FileManager.default.removeItem(at: url)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+        } catch let error where error.isMissingFile {
             return
         }
     }
 
     /// Used inside the Files provider's coordinated read. Copy, never move or transcode.
     public func copyOriginal(at source: URL, to id: UUID, fileExtension: String) throws -> URL {
-        guard source.isFileURL, !fileExtension.isEmpty,
-            fileExtension.utf8.allSatisfy({
-                (97...122).contains($0) || (48...57).contains($0)
-            })
+        guard source.isFileURL, !fileExtension.isEmpty, fileExtension.utf8.isLowercaseAlphanumeric
         else { throw CatalogError.invalidIndex }
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CatalogError.invalidIndex }
@@ -82,5 +88,13 @@ public struct LibraryStorage: Sendable {
         try FileManager.default.copyItem(at: source, to: stagedFile)
         try FileManager.default.moveItem(at: stagedFile, to: destination)
         return destination
+    }
+}
+
+extension Error {
+    /// Either "no such file" code, depending on which call first noticed the absence.
+    var isMissingFile: Bool {
+        guard let error = self as? CocoaError else { return false }
+        return error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile
     }
 }

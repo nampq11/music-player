@@ -67,6 +67,18 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         guard hasSafeFileName, let dot = fileName.lastIndex(of: ".") else { return false }
         let suffix = fileName[fileName.index(after: dot)...]
         return UUID(uuidString: String(fileName[..<dot])) == id && !suffix.isEmpty
-            && suffix.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
+            && suffix.utf8.isLowercaseAlphanumeric
+    }
+
+    /// Title, artist and album are searched together, ignoring case.
+    public func matches(_ term: String) -> Bool {
+        [title, artist, album].contains { $0.localizedCaseInsensitiveContains(term) }
+    }
+}
+
+extension Sequence where Element == UInt8 {
+    /// Lowercase ASCII letters and digits are the only characters allowed in an owned file extension.
+    var isLowercaseAlphanumeric: Bool {
+        allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
     }
 }

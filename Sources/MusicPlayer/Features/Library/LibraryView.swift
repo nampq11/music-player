@@ -150,10 +150,7 @@ private struct SearchView: View {
         let matches =
             term.isEmpty
             ? []
-            : SongOrder.title.sorted(
-                library.tracks.filter {
-                    [$0.title, $0.artist, $0.album].contains { $0.localizedCaseInsensitiveContains(term) }
-                })
+            : SongOrder.title.sorted(library.tracks.filter { $0.matches(term) })
         Group {
             if term.isEmpty {
                 ContentUnavailableView(
