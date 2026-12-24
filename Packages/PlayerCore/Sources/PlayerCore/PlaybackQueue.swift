@@ -1,44 +1,195 @@
 import Foundation
 
+public enum RepeatMode: String, Codable, Sendable {
+    case off, all, one
+}
+
+public struct QueueEntry: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let track: Track
+
+    init(_ track: Track, id: UUID = UUID()) {
+        self.id = id
+        self.track = track
+    }
+}
+
 public struct PlaybackQueue: Sendable {
-    public private(set) var tracks: [Track] = []
+    public private(set) var entries: [QueueEntry] = []
     public private(set) var currentIndex: Int?
+    public private(set) var repeatMode: RepeatMode = .off
+    // Stable occurrence IDs allow the same song to appear more than once.
+    fileprivate var unshuffledOrder: [UUID]?
 
-    public var current: Track? {
-        guard let currentIndex else { return nil }
-        return tracks[currentIndex]
-    }
-
-    public var hasNext: Bool {
-        guard let currentIndex else { return false }
-        return currentIndex + 1 < tracks.count
-    }
-
-    public var hasPrevious: Bool {
-        guard let currentIndex else { return false }
-        return currentIndex > 0
-    }
+    public var tracks: [Track] { entries.map(\.track) }
+    public var currentEntryID: UUID? { currentIndex.map { entries[$0].id } }
+    public var current: Track? { currentIndex.map { entries[$0].track } }
+    public var isShuffled: Bool { unshuffledOrder != nil }
+    public var hasNext: Bool { currentIndex.map { $0 + 1 < entries.count || repeatMode == .all } ?? false }
+    public var hasPrevious: Bool { currentIndex.map { $0 > 0 || repeatMode == .all } ?? false }
 
     public init() {}
 
     @discardableResult
     public mutating func replace(with tracks: [Track], startingAt id: UUID) -> Track? {
-        self.tracks = tracks
-        currentIndex = tracks.firstIndex { $0.id == id }
+        let shuffle = isShuffled
+        entries = tracks.map { QueueEntry($0) }
+        guard let index = entries.firstIndex(where: { $0.track.id == id }) else {
+            entries = []
+            currentIndex = nil
+            unshuffledOrder = shuffle ? [] : nil
+            return nil
+        }
+        currentIndex = index
+        if shuffle {
+            unshuffledOrder = entries.map(\.id)
+            let selected = entries.remove(at: index)
+            entries.shuffle()
+            entries.insert(selected, at: 0)
+            currentIndex = 0
+        }
         return current
+    }
+
+    public mutating func enqueue(_ track: Track) {
+        let entry = QueueEntry(track)
+        entries.append(entry)
+        unshuffledOrder?.append(entry.id)
+        if currentIndex == nil { currentIndex = 0 }
+    }
+
+    @discardableResult
+    public mutating func selectEntry(_ id: UUID) -> Track? {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        currentIndex = index
+        return entries[index].track
     }
 
     @discardableResult
     public mutating func next() -> Track? {
-        guard hasNext, let currentIndex else { return nil }
-        self.currentIndex = currentIndex + 1
+        guard let index = currentIndex, hasNext else { return nil }
+        currentIndex = (index + 1) % entries.count
         return current
     }
 
     @discardableResult
     public mutating func previous() -> Track? {
-        guard hasPrevious, let currentIndex else { return nil }
-        self.currentIndex = currentIndex - 1
+        guard let index = currentIndex, hasPrevious else { return nil }
+        currentIndex = index == 0 ? entries.count - 1 : index - 1
         return current
+    }
+
+    // A user pressing Next skips the song even when Repeat One is selected.
+    @discardableResult
+    public mutating func advanceAfterEnd() -> Track? {
+        repeatMode == .one ? current : next()
+    }
+
+    public mutating func cycleRepeatMode() {
+        switch repeatMode {
+        case .off: repeatMode = .all
+        case .all: repeatMode = .one
+        case .one: repeatMode = .off
+        }
+    }
+
+    public mutating func toggleShuffle() {
+        if let order = unshuffledOrder {
+            let selected = currentEntryID
+            let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+            entries = order.compactMap { byID[$0] }
+            currentIndex = entries.firstIndex { $0.id == selected }
+            unshuffledOrder = nil
+        } else {
+            unshuffledOrder = entries.map(\.id)
+            let start = currentIndex.map { $0 + 1 } ?? 0
+            entries[start...].shuffle()
+        }
+    }
+
+    public mutating func move(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        guard !offsets.isEmpty, offsets.allSatisfy(entries.indices.contains),
+              (0...entries.count).contains(destination) else { return }
+        let moved = offsets.map { entries[$0] }
+        var updated = entries.enumerated().compactMap { offsets.contains($0.offset) ? nil : $0.element }
+        updated.insert(contentsOf: moved, at: destination - offsets.filter { $0 < destination }.count)
+        guard updated != entries else { return }
+        let selected = currentEntryID
+        entries = updated
+        currentIndex = entries.firstIndex { $0.id == selected }
+        // A deliberate reorder makes the visible sequence the new manual order.
+        unshuffledOrder = nil
+    }
+
+    public mutating func removeEntry(_ id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        let selected = currentEntryID
+        entries.remove(at: index)
+        unshuffledOrder?.removeAll { $0 == id }
+        if selected == id {
+            currentIndex = entries.isEmpty ? nil : min(index, entries.count - 1)
+        } else {
+            currentIndex = entries.firstIndex { $0.id == selected }
+        }
+    }
+
+    public mutating func reconcile(with tracks: [Track]) {
+        let catalog = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let start = currentIndex ?? 0
+        let next = entries[start...].first { catalog[$0.track.id] != nil }?.id
+        entries = entries.compactMap { entry in catalog[entry.track.id].map { QueueEntry($0, id: entry.id) } }
+        let available = Set(entries.map(\.id))
+        unshuffledOrder?.removeAll { !available.contains($0) }
+        let selected = next ?? entries.last?.id
+        currentIndex = entries.firstIndex { $0.id == selected }
+    }
+}
+
+// The checkpoint contains identities, never file paths or duplicated audio metadata.
+public struct PlaybackBookmark: Codable, Equatable, Sendable {
+    private struct Reference: Codable, Equatable, Sendable {
+        let id: UUID
+        let trackID: UUID
+    }
+
+    private let version: Int
+    private let entries: [Reference]
+    private let selected: UUID?
+    private let originalOrder: [UUID]?
+    private let repeatMode: RepeatMode
+    private let seconds: Double
+
+    public init(queue: PlaybackQueue, position: Double) {
+        version = 1
+        entries = queue.entries.map { Reference(id: $0.id, trackID: $0.track.id) }
+        selected = queue.currentEntryID
+        originalOrder = queue.unshuffledOrder
+        repeatMode = queue.repeatMode
+        seconds = position.isFinite ? max(0, position) : 0
+    }
+
+    public func restore(using tracks: [Track]) throws -> (queue: PlaybackQueue, position: Double) {
+        let ids = Set(entries.map(\.id))
+        guard version == 1, ids.count == entries.count, seconds.isFinite, seconds >= 0,
+              (selected.map(ids.contains) ?? entries.isEmpty),
+              originalOrder.map({ $0.count == ids.count && Set($0) == ids }) ?? true
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let catalog = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let known = entries.compactMap { ref in catalog[ref.trackID].map { QueueEntry($0, id: ref.id) } }
+        let available = Set(known.map(\.id))
+        let index = entries.firstIndex { $0.id == selected } ?? 0
+        let current = entries[index...].first { available.contains($0.id) }?.id ?? known.last?.id
+        let queue = PlaybackQueue(entries: known, selected: current, mode: repeatMode,
+                                  originalOrder: originalOrder?.filter(available.contains))
+        return (queue, current == selected ? min(seconds, queue.current?.duration ?? 0) : 0)
+    }
+}
+
+private extension PlaybackQueue {
+    init(entries: [QueueEntry], selected: UUID?, mode: RepeatMode, originalOrder: [UUID]?) {
+        self.entries = entries
+        currentIndex = entries.firstIndex { $0.id == selected }
+        repeatMode = mode
+        unshuffledOrder = originalOrder
     }
 }
