@@ -27,8 +27,10 @@ final class PlaybackBindings {
         let notifications = NotificationCenter.default
         let session = AVAudioSession.sharedInstance()
         sessionNotifications = [
-            notifications.addObserver(forName: AVAudioSession.interruptionNotification, object: session,
-                                      queue: .main) { @Sendable [weak service] note in
+            notifications.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: session,
+                queue: .main
+            ) { @Sendable [weak service] note in
                 guard let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
                 let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                 MainActor.assumeIsolated {
@@ -41,8 +43,10 @@ final class PlaybackBindings {
                     }
                 }
             },
-            notifications.addObserver(forName: AVAudioSession.routeChangeNotification, object: session,
-                                      queue: .main) { @Sendable [weak service] note in
+            notifications.addObserver(
+                forName: AVAudioSession.routeChangeNotification, object: session,
+                queue: .main
+            ) { @Sendable [weak service] note in
                 let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 MainActor.assumeIsolated { service?.routeChanged(reason) }
             },
@@ -56,7 +60,8 @@ final class PlaybackBindings {
         register(center.previousTrackCommand, service) { $0.previous() }
         let seek = center.changePlaybackPositionCommand.addTarget { @Sendable [weak service] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent, service != nil,
-                  event.positionTime.isFinite else { return .commandFailed }
+                event.positionTime.isFinite
+            else { return .commandFailed }
             let target = event.positionTime
             Task { @MainActor [weak service] in service?.seek(to: target) }
             return .success
@@ -66,8 +71,10 @@ final class PlaybackBindings {
     }
 
     @MainActor
-    private func register(_ command: MPRemoteCommand, _ service: PlaybackService,
-                          _ action: @escaping @MainActor @Sendable (PlaybackService) -> Void) {
+    private func register(
+        _ command: MPRemoteCommand, _ service: PlaybackService,
+        _ action: @escaping @MainActor @Sendable (PlaybackService) -> Void
+    ) {
         let target = command.addTarget { @Sendable [weak service] _ in
             guard let service else { return .noActionableNowPlayingItem }
             Task { @MainActor in action(service) }
@@ -83,12 +90,16 @@ final class PlaybackBindings {
         }
         let notifications = NotificationCenter.default
         itemNotifications = [
-            notifications.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item,
-                                      queue: .main) { @Sendable [weak service] _ in
+            notifications.addObserver(
+                forName: AVPlayerItem.didPlayToEndTimeNotification, object: item,
+                queue: .main
+            ) { @Sendable [weak service] _ in
                 MainActor.assumeIsolated { service?.reachedEnd(id) }
             },
-            notifications.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item,
-                                      queue: .main) { @Sendable [weak service] _ in
+            notifications.addObserver(
+                forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item,
+                queue: .main
+            ) { @Sendable [weak service] _ in
                 MainActor.assumeIsolated { service?.playbackFailed(id) }
             },
         ]
@@ -97,7 +108,7 @@ final class PlaybackBindings {
     func disconnectItem() {
         status?.invalidate()
         status = nil
-        itemNotifications.forEach { NotificationCenter.default.removeObserver($0) }
+        for observer in itemNotifications { NotificationCenter.default.removeObserver(observer) }
         itemNotifications.removeAll()
     }
 
@@ -129,7 +140,7 @@ final class PlaybackBindings {
         disconnectItem()
         transport?.invalidate()
         if let clock { player?.removeTimeObserver(clock) }
-        sessionNotifications.forEach { NotificationCenter.default.removeObserver($0) }
-        commands.forEach { $0.0.removeTarget($0.1) }
+        for observer in sessionNotifications { NotificationCenter.default.removeObserver(observer) }
+        for (command, target) in commands { command.removeTarget(target) }
     }
 }

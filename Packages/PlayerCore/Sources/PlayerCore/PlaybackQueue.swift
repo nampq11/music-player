@@ -173,26 +173,29 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
     }
 
     public func restore(using tracks: [Track], progress: PlaybackProgress? = nil) throws
-        -> (queue: PlaybackQueue, position: Double, requiresSnapshot: Bool) {
+        -> (queue: PlaybackQueue, position: Double, requiresSnapshot: Bool)
+    {
         let ids = Set(entries.map(\.id))
         guard version == Self.currentVersion else { throw CatalogError.unknownVersion }
         guard ids.count == entries.count, seconds.isFinite, seconds >= 0,
-              (selected.map(ids.contains) ?? entries.isEmpty),
-              originalOrder.map({ !$0.isEmpty && $0.count == ids.count && Set($0) == ids }) ?? true
+            selected.map(ids.contains) ?? entries.isEmpty,
+            originalOrder.map({ !$0.isEmpty && $0.count == ids.count && Set($0) == ids }) ?? true
         else { throw CocoaError(.fileReadCorruptFile) }
         let catalog = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let known = entries.compactMap { ref in catalog[ref.trackID].map { QueueEntry($0, id: ref.id) } }
         let available = Set(known.map(\.id))
         let index = entries.firstIndex { $0.id == selected } ?? 0
         let current = entries[index...].first { available.contains($0.id) }?.id ?? known.last?.id
-        let queue = PlaybackQueue(entries: known, selected: current, mode: repeatMode,
-                                  originalOrder: originalOrder?.filter(available.contains))
+        let queue = PlaybackQueue(
+            entries: known, selected: current, mode: repeatMode,
+            originalOrder: originalOrder?.filter(available.contains))
         let duration = queue.current?.duration ?? 0
         let fallback = current == selected ? min(seconds, duration) : 0
         let position: Double
         if let progress, let generation, generation == progress.generation,
-           current == selected, current == progress.entryID,
-           progress.seconds.isFinite, progress.seconds >= 0, progress.seconds <= duration {
+            current == selected, current == progress.entryID,
+            progress.seconds.isFinite, progress.seconds >= 0, progress.seconds <= duration
+        {
             position = progress.seconds
         } else {
             position = fallback
@@ -214,8 +217,8 @@ public struct PlaybackProgress: Codable, Equatable, Sendable {
     }
 }
 
-private extension PlaybackQueue {
-    init(entries: [QueueEntry], selected: UUID?, mode: RepeatMode, originalOrder: [UUID]?) {
+extension PlaybackQueue {
+    fileprivate init(entries: [QueueEntry], selected: UUID?, mode: RepeatMode, originalOrder: [UUID]?) {
         self.entries = entries
         currentIndex = entries.firstIndex { $0.id == selected }
         repeatMode = mode

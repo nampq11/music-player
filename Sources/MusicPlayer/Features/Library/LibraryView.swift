@@ -22,15 +22,19 @@ struct LibraryView: View {
                 SearchView()
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio],
-                      allowsMultipleSelection: true) { result in
+        .fileImporter(
+            isPresented: $importing, allowedContentTypes: [.audio],
+            allowsMultipleSelection: true
+        ) { result in
             Task { @MainActor in
                 switch result {
                 case .success(let urls):
                     await library.importFiles(urls)
                 case .failure(let error):
                     let failure = error as NSError
-                    if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.userCancelled.rawValue { return }
+                    if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.userCancelled.rawValue {
+                        return
+                    }
                     library.errorMessage = error.localizedDescription
                 }
             }
@@ -45,8 +49,10 @@ struct LibraryView: View {
         .environment(playback)
     }
 
-    private func tab<Content: View>(_ title: String, icon: String,
-                                    @ViewBuilder content: () -> Content) -> some View {
+    private func tab<Content: View>(
+        _ title: String, icon: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         NavigationStack { content() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
@@ -73,16 +79,22 @@ private struct PlayerErrorAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         let message = library.errorMessage ?? playback.errorMessage
-        content.alert("Music Player", isPresented: Binding(
-            get: { enabled && message != nil },
-            set: { presented in
-                if !presented && enabled {
-                    if library.errorMessage != nil { library.errorMessage = nil }
-                    else { playback.errorMessage = nil }
+        content.alert(
+            "Music Player",
+            isPresented: Binding(
+                get: { enabled && message != nil },
+                set: { presented in
+                    if !presented && enabled {
+                        if library.errorMessage != nil {
+                            library.errorMessage = nil
+                        } else {
+                            playback.errorMessage = nil
+                        }
+                    }
                 }
-            }
-        )) {
-            Button("OK", role: .cancel) { }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
         } message: {
             Text(message ?? "")
         }
@@ -135,13 +147,18 @@ private struct SearchView: View {
 
     var body: some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = term.isEmpty ? [] : SongOrder.title.sorted(library.tracks.filter {
-            [$0.title, $0.artist, $0.album].contains { $0.localizedCaseInsensitiveContains(term) }
-        })
+        let matches =
+            term.isEmpty
+            ? []
+            : SongOrder.title.sorted(
+                library.tracks.filter {
+                    [$0.title, $0.artist, $0.album].contains { $0.localizedCaseInsensitiveContains(term) }
+                })
         Group {
             if term.isEmpty {
-                ContentUnavailableView("Search your library", systemImage: "magnifyingglass",
-                                       description: Text("Find a song by title, artist, or album."))
+                ContentUnavailableView(
+                    "Search your library", systemImage: "magnifyingglass",
+                    description: Text("Find a song by title, artist, or album."))
             } else if matches.isEmpty {
                 ContentUnavailableView.search(text: term)
             } else {
@@ -149,7 +166,8 @@ private struct SearchView: View {
             }
         }
         .navigationTitle("Search")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: "Songs, artists, albums")
+        .searchable(
+            text: $query, placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Songs, artists, albums")
     }
 }

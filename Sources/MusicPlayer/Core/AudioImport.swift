@@ -8,9 +8,11 @@ import UniformTypeIdentifiers
 
 enum LocalAudioAsset {
     static func open(_ url: URL) -> AVURLAsset {
-        AVURLAsset(url: url, options: [
-            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
-        ])
+        AVURLAsset(
+            url: url,
+            options: [
+                AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+            ])
     }
 }
 
@@ -31,7 +33,8 @@ enum AudioImport {
     static func prepare(_ source: URL, storage: LibraryStorage) async throws -> Track {
         let worker = Task.detached(priority: .userInitiated) {
             let ext = source.pathExtension.lowercased()
-            guard source.isFileURL, ["mp3", "flac", "wav", "wave", "aac", "m4a", "alac", "aiff", "aif", "caf"].contains(ext)
+            guard source.isFileURL,
+                ["mp3", "flac", "wav", "wave", "aac", "m4a", "alac", "aiff", "aif", "caf"].contains(ext)
             else { throw Failure.unsupported }
             let id = UUID()
             let url = try copyFromProvider(source, id: id, ext: ext, storage: storage)
@@ -39,15 +42,17 @@ enum AudioImport {
             do {
                 try Task.checkCancellation()
                 #if os(iOS)
-                // A provider's stronger protection class must not break next-track playback on lock.
-                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                                                      ofItemAtPath: url.path)
+                    // A provider's stronger protection class must not break next-track playback on lock.
+                    try FileManager.default.setAttributes(
+                        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                        ofItemAtPath: url.path)
                 #endif
                 let container = try containerName(at: url)
                 let asset = LocalAudioAsset.open(url)
                 guard try await !asset.load(.hasProtectedContent) else { throw Failure.protected }
                 guard try await asset.load(.isPlayable),
-                      let stream = try await asset.loadTracks(withMediaType: .audio).first else { throw Failure.unreadable }
+                    let stream = try await asset.loadTracks(withMediaType: .audio).first
+                else { throw Failure.unreadable }
                 let duration = try await asset.load(.duration).seconds
                 guard duration.isFinite, duration > 0 else { throw Failure.unreadable }
 
@@ -63,22 +68,24 @@ enum AudioImport {
                 let (digest, size) = try fingerprint(url)
                 let artwork = await saveThumbnail(metadata, to: artworkURL)
                 try Task.checkCancellation()
-                return Track(id: id, fileName: url.lastPathComponent,
-                             title: title ?? source.deletingPathExtension().lastPathComponent,
-                             artist: artist ?? "Unknown artist", album: album ?? "Unknown album",
-                             duration: duration, format: container, byteCount: size,
-                             sampleRate: rate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
-                             codec: asbd.map { codecName($0.mFormatID) },
-                             channels: channelCount > 0 ? channelCount : nil, bitDepth: bits > 0 ? bits : nil,
-                             contentHash: digest, artworkAvailable: artwork)
+                return Track(
+                    id: id, fileName: url.lastPathComponent,
+                    title: title ?? source.deletingPathExtension().lastPathComponent,
+                    artist: artist ?? "Unknown artist", album: album ?? "Unknown album",
+                    duration: duration, format: container, byteCount: size,
+                    sampleRate: rate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
+                    codec: asbd.map { codecName($0.mFormatID) },
+                    channels: channelCount > 0 ? channelCount : nil, bitDepth: bits > 0 ? bits : nil,
+                    contentHash: digest, artworkAvailable: artwork)
             } catch {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.removeItem(at: artworkURL)
                 throw error
             }
         }
-        return try await withTaskCancellationHandler(operation: { try await worker.value },
-                                                     onCancel: { worker.cancel() })
+        return try await withTaskCancellationHandler(
+            operation: { try await worker.value },
+            onCancel: { worker.cancel() })
     }
 
     /// Keep Files provider scope and coordination around the byte copy only, never around playback.
@@ -101,11 +108,15 @@ enum AudioImport {
     /// Audio Toolbox identifies the local container itself; a file extension is not a codec or a format probe.
     private static func containerName(at url: URL) throws -> String {
         var handle: AudioFileID?
-        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &handle) == noErr, let handle else { throw Failure.unreadable }
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &handle) == noErr, let handle else {
+            throw Failure.unreadable
+        }
         defer { AudioFileClose(handle) }
         var code: AudioFileTypeID = 0
         var size = UInt32(MemoryLayout.size(ofValue: code))
-        guard AudioFileGetProperty(handle, kAudioFilePropertyFileFormat, &size, &code) == noErr else { throw Failure.unreadable }
+        guard AudioFileGetProperty(handle, kAudioFilePropertyFileFormat, &size, &code) == noErr else {
+            throw Failure.unreadable
+        }
         switch code {
         case kAudioFileMP3Type: return "MP3"
         case kAudioFileFLACType: return "FLAC"
@@ -151,23 +162,30 @@ enum AudioImport {
 
     private static func text(_ id: AVMetadataIdentifier, in metadata: [AVMetadataItem]) async -> String? {
         guard let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: id).first,
-              let raw = try? await item.load(.stringValue) else { return nil }
+            let raw = try? await item.load(.stringValue)
+        else { return nil }
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : String(value.prefix(1024))
     }
 
     private static func saveThumbnail(_ metadata: [AVMetadataItem], to url: URL) async -> Bool {
-        guard let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork).first,
-              let data = try? await item.load(.dataValue), !data.isEmpty, data.count <= 16 * 1024 * 1024,
-              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 480
-              ] as CFDictionary),
-              let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        guard
+            let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork)
+                .first,
+            let data = try? await item.load(.dataValue), !data.isEmpty, data.count <= 16 * 1024 * 1024,
+            let source = CGImageSourceCreateWithData(
+                data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+            let thumbnail = CGImageSourceCreateThumbnailAtIndex(
+                source, 0,
+                [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 480,
+                ] as CFDictionary),
+            let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
         else { return false }
-        CGImageDestinationAddImage(destination, thumbnail, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+        CGImageDestinationAddImage(
+            destination, thumbnail, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
         if CGImageDestinationFinalize(destination) { return true }
         try? FileManager.default.removeItem(at: url)
         return false

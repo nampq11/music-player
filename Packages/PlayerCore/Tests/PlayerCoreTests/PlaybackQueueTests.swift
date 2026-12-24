@@ -1,10 +1,12 @@
 import Foundation
 import Testing
+
 @testable import PlayerCore
 
 private func track(_ title: String) -> Track {
-    Track(fileName: "\(UUID()).flac", title: title, artist: "Test",
-          album: "Test", duration: 60, format: "FLAC", byteCount: 100)
+    Track(
+        fileName: "\(UUID()).flac", title: title, artist: "Test",
+        album: "Test", duration: 60, format: "FLAC", byteCount: 100)
 }
 
 @Test func queueStartsAtSelectedTrackAndStopsAtBoundaries() {
@@ -36,15 +38,17 @@ private func track(_ title: String) -> Track {
 @Test func tracksRejectUnsafePathsAndRoundTrip() throws {
     let original = track("Test")
     #expect(original.hasSafeFileName)
-    let invalid = Track(fileName: "../secret", title: "Unsafe", artist: "",
-                        album: "", duration: 1, format: "WAV", byteCount: 1)
+    let invalid = Track(
+        fileName: "../secret", title: "Unsafe", artist: "",
+        album: "", duration: 1, format: "WAV", byteCount: 1)
     #expect(!invalid.hasSafeFileName)
     let restored = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(original))
     #expect(restored == original)
 }
 
 @Test func duplicateOccurrencesSurviveEditsWithoutChangingThePlayingSong() throws {
-    let a = track("A"), b = track("B")
+    let a = track("A")
+    let b = track("B")
     var queue = PlaybackQueue()
     queue.enqueue(a)
     queue.enqueue(b)
@@ -76,7 +80,7 @@ private func track(_ title: String) -> Track {
     #expect(queue.entries == visible && queue.isShuffled)
 }
 
-@Test func shuffleIsReversibleAndManualReorderUsesTheVisibleSequence() {
+@Test func shuffleIsReversibleAndManualReorderUsesTheVisibleSequence() throws {
     let songs = (1...6).map { track("Track \($0)") }
     var queue = PlaybackQueue()
     queue.replace(with: songs, startingAt: songs[1].id)
@@ -87,7 +91,7 @@ private func track(_ title: String) -> Track {
     #expect(Set(queue.entries.map(\.id)) == Set(original))
     let extra = track("Extra")
     queue.enqueue(extra)
-    let extraID = queue.entries.last!.id
+    let extraID = try #require(queue.entries.last).id
     queue.removeEntry(original[3])
     queue.toggleShuffle()
     #expect(queue.entries.map(\.id) == original.filter { $0 != original[3] } + [extraID])
@@ -135,7 +139,8 @@ private func track(_ title: String) -> Track {
 }
 
 @Test func explicitSkippingAndAutomaticRepeatAreDistinct() {
-    let a = track("A"), b = track("B")
+    let a = track("A")
+    let b = track("B")
     var queue = PlaybackQueue()
     queue.replace(with: [a, b], startingAt: b.id)
     #expect(queue.advanceAfterEnd() == nil)
@@ -154,7 +159,9 @@ private func track(_ title: String) -> Track {
 }
 
 @Test func bookmarkRestoresOccurrencesModesAndPositionAgainstTheCurrentLibrary() throws {
-    let a = track("A"), b = track("B"), c = track("C")
+    let a = track("A")
+    let b = track("B")
+    let c = track("C")
     var original = PlaybackQueue()
     original.replace(with: [a, b, c, b], startingAt: b.id)
     original.toggleShuffle()
@@ -185,8 +192,10 @@ private func track(_ title: String) -> Track {
     let data = try JSONEncoder().encode(PlaybackBookmark(queue: queue, position: 0))
     let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     let entries = try #require(json["entries"] as? [[String: Any]])
-    for field in [["version": 9], ["selected": UUID().uuidString],
-                  ["entries": entries + entries], ["originalOrder": []], ["seconds": -1]] as [[String: Any]] {
+    for field in [
+        ["version": 9], ["selected": UUID().uuidString],
+        ["entries": entries + entries], ["originalOrder": []], ["seconds": -1],
+    ] as [[String: Any]] {
         let altered = try JSONSerialization.data(withJSONObject: json.merging(field) { _, new in new })
         let invalid = try JSONDecoder().decode(PlaybackBookmark.self, from: altered)
         #expect(throws: (any Error).self) { try invalid.restore(using: [a]) }
@@ -276,7 +285,8 @@ private func track(_ title: String) -> Track {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = PlaybackCheckpointStore(directory: directory)
-    let a = track("A"), b = track("B")
+    let a = track("A")
+    let b = track("B")
     var queue = PlaybackQueue()
     queue.replace(with: [a, b], startingAt: a.id)
     queue.cycleRepeatMode()
@@ -345,7 +355,8 @@ private func track(_ title: String) -> Track {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = PlaybackCheckpointStore(directory: directory)
     let snapshot = directory.appendingPathComponent("playback.json")
-    let a = track("A"), b = track("B")
+    let a = track("A")
+    let b = track("B")
     var queue = PlaybackQueue()
     queue.enqueue(a)
     _ = try store.saveQueue(queue, position: 5)

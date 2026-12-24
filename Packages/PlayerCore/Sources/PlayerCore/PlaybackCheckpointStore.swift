@@ -12,7 +12,8 @@ public struct PlaybackCheckpointStore: Sendable {
     }
 
     public func restore(using tracks: [Track]) throws
-        -> (queue: PlaybackQueue, position: Double, generation: UUID?, requiresSnapshot: Bool)? {
+        -> (queue: PlaybackQueue, position: Double, generation: UUID?, requiresSnapshot: Bool)?
+    {
         let decoder = JSONDecoder()
         let bytes: Data
         do {
@@ -26,7 +27,8 @@ public struct PlaybackCheckpointStore: Sendable {
         }
         // Another version's snapshot is left for that version, whatever else it contains.
         if let declared = try? decoder.decode(SnapshotVersion.self, from: bytes),
-           declared.version != PlaybackBookmark.currentVersion {
+            declared.version != PlaybackBookmark.currentVersion
+        {
             throw CatalogError.unknownVersion
         }
         // Readable bytes of this version that fail to decode or validate are damaged, not unreadable:
@@ -43,10 +45,12 @@ public struct PlaybackCheckpointStore: Sendable {
     }
 
     private func readProgress(using decoder: JSONDecoder) -> PlaybackProgress? {
-        guard let values = try? progress.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-              values.isRegularFile == true, values.isSymbolicLink != true,
-              let bytes = values.fileSize, (1...1024).contains(bytes),
-              let data = try? Data(contentsOf: progress) else { return nil }
+        guard
+            let values = try? progress.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+            values.isRegularFile == true, values.isSymbolicLink != true,
+            let bytes = values.fileSize, (1...1024).contains(bytes),
+            let data = try? Data(contentsOf: progress)
+        else { return nil }
         return try? decoder.decode(PlaybackProgress.self, from: data)
     }
 

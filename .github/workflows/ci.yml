@@ -21,6 +21,27 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/check_source.py
+      - name: Check Swift formatting
+        run: |
+          git ls-files -z '*.swift' | docker run --rm -i --network none \
+            --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src \
+            swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64 \
+            xargs -0 -r swift format lint --strict
+      - name: Install pinned SwiftLint CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --silent --show-error --retry 2 \
+            -o swiftlint.zip https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_amd64.zip
+          echo 'caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d  swiftlint.zip' | sha256sum --check
+          unzip -q swiftlint.zip swiftlint-static
+          chmod +x swiftlint-static
+      - name: Check Swift coding conventions
+        run: |
+          docker run --rm --network none \
+            --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src \
+            --volume "$RUNNER_TEMP/swiftlint-static:/usr/local/bin/swiftlint:ro" \
+            swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64 \
+            swiftlint lint --strict --no-cache --reporter github-actions-logging
       - name: Test PlayerCore with Swift 6.4.4 on Ubuntu 24.04
         run: |
           docker run --rm --network none \

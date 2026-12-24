@@ -3,24 +3,37 @@ import PlayerCore
 import SwiftUI
 
 private enum LibrarySection: String, CaseIterable {
-    case songs = "Songs", albums = "Albums", artists = "Artists"
+    case songs = "Songs"
+    case albums = "Albums"
+    case artists = "Artists"
 }
 
 enum SongOrder: String, CaseIterable {
-    case title = "Title", artist = "Artist", album = "Album", newest = "Recently added"
+    case title = "Title"
+    case artist = "Artist"
+    case album = "Album"
+    case newest = "Recently added"
 
     func sorted(_ tracks: [Track]) -> [Track] {
         if self == .newest { return Array(tracks.reversed()) }
         return tracks.sorted { a, b in
-            let lhs: String, rhs: String
+            let lhs: String
+            let rhs: String
             switch self {
-            case .title, .newest: lhs = a.title; rhs = b.title
-            case .artist: lhs = a.artist; rhs = b.artist
-            case .album: lhs = a.album; rhs = b.album
+            case .title, .newest:
+                lhs = a.title
+                rhs = b.title
+            case .artist:
+                lhs = a.artist
+                rhs = b.artist
+            case .album:
+                lhs = a.album
+                rhs = b.album
             }
             let order = lhs.localizedStandardCompare(rhs)
-            return order == .orderedSame ? a.title.localizedStandardCompare(b.title) == .orderedAscending
-                                         : order == .orderedAscending
+            return order == .orderedSame
+                ? a.title.localizedStandardCompare(b.title) == .orderedAscending
+                : order == .orderedAscending
         }
     }
 }
@@ -106,8 +119,9 @@ struct LibraryBrowser: View {
         let groups = Dictionary(grouping: library.tracks, by: AlbumKey.init)
         let keys = groups.keys.sorted {
             let order = $0.name.localizedStandardCompare($1.name)
-            return order == .orderedSame ? $0.artist.localizedStandardCompare($1.artist) == .orderedAscending
-                                         : order == .orderedAscending
+            return order == .orderedSame
+                ? $0.artist.localizedStandardCompare($1.artist) == .orderedAscending
+                : order == .orderedAscending
         }
         return ForEach(keys, id: \.self) { album in
             NavigationLink {
@@ -140,7 +154,9 @@ struct LibraryBrowser: View {
 }
 
 private enum CollectionKind {
-    case album(AlbumKey), artist(String), favorites, recent
+    case album(AlbumKey)
+    case artist(String)
+    case favorites, recent
 
     var title: String {
         switch self {

@@ -1,0 +1,27 @@
+# swift-format owns layout; SwiftLint checks selected correctness and safety rules.
+only_rules:
+  - discarded_notification_center_observer
+  - duplicate_conditions
+  - duplicate_enum_cases
+  - duplicate_imports
+  - empty_count
+  - force_cast
+  - force_try
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - legacy_hashing
+  - legacy_random
+  - notification_center_detachment
+  - unused_closure_parameter
+  - unused_optional_binding
+  - unused_setter_value
+
+included:
+  - Package.swift
+  - Packages/PlayerCore/Package.swift
+  - Packages/PlayerCore/Sources
+  - Packages/PlayerCore/Tests
+  - Sources
+  - scripts/check_native_import.swift
+
+check_for_updates: false

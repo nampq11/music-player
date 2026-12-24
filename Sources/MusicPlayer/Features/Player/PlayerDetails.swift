@@ -9,8 +9,9 @@ struct PlaybackQueueView: View {
         let entries = playback.queue.entries
         Group {
             if entries.isEmpty {
-                ContentUnavailableView("Your queue is empty", systemImage: "list.bullet",
-                                       description: Text("Play a song or choose Add to Queue from a song’s actions."))
+                ContentUnavailableView(
+                    "Your queue is empty", systemImage: "list.bullet",
+                    description: Text("Play a song or choose Add to Queue from a song’s actions."))
             } else {
                 List {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
@@ -34,7 +35,8 @@ struct PlaybackQueueView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityValue(current ? "Current song" : "")
-                        .moveActions(index: index, count: entries.count, move: playback.moveQueue(fromOffsets:toOffset:))
+                        .moveActions(
+                            index: index, count: entries.count, move: playback.moveQueue(fromOffsets:toOffset:))
                     }
                     .onMove(perform: playback.moveQueue(fromOffsets:toOffset:))
                     .onDelete { offsets in playback.removeEntries(offsets.map { entries[$0].id }) }
@@ -70,9 +72,10 @@ struct SleepTimerMenu: View {
             }
         }
         .accessibilityLabel("Sleep timer")
-        .accessibilityValue(playback.sleepDeadline.map {
-            "Stops at \($0.formatted(date: .omitted, time: .shortened))"
-        } ?? "Off")
+        .accessibilityValue(
+            playback.sleepDeadline.map {
+                "Stops at \($0.formatted(date: .omitted, time: .shortened))"
+            } ?? "Off")
     }
 }
 
@@ -93,17 +96,23 @@ struct AudioInformationView: View {
                         LabeledContent("Bit depth", value: "\(bits) bits")
                     }
                     LabeledContent("Duration", value: timeString(track.duration))
-                    LabeledContent("File size", value: ByteCountFormatter.string(
-                        fromByteCount: track.byteCount, countStyle: .file
-                    ))
+                    LabeledContent(
+                        "File size",
+                        value: ByteCountFormatter.string(
+                            fromByteCount: track.byteCount, countStyle: .file
+                        ))
                 }
                 Section {
-                    LabeledContent("Session sample rate", value: playback.outputSampleRate == nil
-                                   ? "Inactive or unavailable" : rateText(playback.outputSampleRate))
+                    LabeledContent(
+                        "Session sample rate",
+                        value: playback.outputSampleRate == nil
+                            ? "Inactive or unavailable" : rateText(playback.outputSampleRate))
                 } header: {
                     Text("Output")
                 } footer: {
-                    Text("iOS negotiates this rate with the active route. A matching source and session rate does not establish bit-perfect output.")
+                    Text(
+                        "iOS negotiates this rate with the active route. A matching source and session rate does not establish bit-perfect output."
+                    )
                 }
             } else {
                 Text("Select a song to see its audio information.").foregroundStyle(.secondary)
@@ -135,7 +144,9 @@ struct SettingsView: View {
             } header: {
                 Text("Local library")
             } footer: {
-                Text("Music is copied from Files without re-encoding. The player does not require an account or a streaming service.")
+                Text(
+                    "Music is copied from Files without re-encoding. The player does not require an account or a streaming service."
+                )
             }
             Section("Listening history") {
                 Button("Clear Playback History…", role: .destructive) { confirmingClear = true }
@@ -143,8 +154,10 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-        .confirmationDialog("Clear playback history?", isPresented: $confirmingClear,
-                            titleVisibility: .visible) {
+        .confirmationDialog(
+            "Clear playback history?", isPresented: $confirmingClear,
+            titleVisibility: .visible
+        ) {
             Button("Clear History", role: .destructive) { library.clearHistory() }
         } message: {
             Text("This also clears Recently Played. Your music, playlists, and favorites are not changed.")

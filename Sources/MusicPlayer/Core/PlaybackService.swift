@@ -35,17 +35,21 @@ final class PlaybackService {
     var duration: Double { currentTrack?.duration ?? 0 }
     var hasPlayableItem: Bool { player.currentItem != nil && player.currentItem?.status != .failed }
 
-    func attach(tracks: [Track], resolveURL: @escaping @MainActor (Track) -> URL?,
-                onFirstPlay: @escaping @MainActor (UUID) -> Void) {
+    func attach(
+        tracks: [Track], resolveURL: @escaping @MainActor (Track) -> URL?,
+        onFirstPlay: @escaping @MainActor (UUID) -> Void
+    ) {
         guard self.resolveURL == nil else { return }
         self.resolveURL = resolveURL
         self.onFirstPlay = onFirstPlay
         bindings.connect(self, player: player)
 
         do {
-            let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                       appropriateFor: nil, create: true)
-                .appendingPathComponent("MusicPlayer", isDirectory: true)
+            let directory = try FileManager.default.url(
+                for: .applicationSupportDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true
+            )
+            .appendingPathComponent("MusicPlayer", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let store = PlaybackCheckpointStore(directory: directory)
             if let saved = try store.restore(using: tracks) {
@@ -134,7 +138,7 @@ final class PlaybackService {
         intent.requestPlay()
         if duration > 0, position >= duration {
             recorded = false
-            queueDirty = true // Restarting the same occurrence begins a new generation.
+            queueDirty = true  // Restarting the same occurrence begins a new generation.
             seek(to: 0)
         } else {
             applyIntentWhenReady()
@@ -220,7 +224,8 @@ final class PlaybackService {
             return
         }
         guard let url = resolveURL?(track), url.isFileURL,
-              FileManager.default.fileExists(atPath: url.path) else {
+            FileManager.default.fileExists(atPath: url.path)
+        else {
             errorMessage = "The audio file is missing. Remove the track and import it again."
             pause()
             return
@@ -252,8 +257,10 @@ final class PlaybackService {
         if let target = pendingSeek {
             let ticket = UUID()
             seekID = ticket
-            player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                        toleranceBefore: .zero, toleranceAfter: .zero) { @Sendable [weak self] finished in
+            player.seek(
+                to: CMTime(seconds: target, preferredTimescale: 600),
+                toleranceBefore: .zero, toleranceAfter: .zero
+            ) { @Sendable [weak self] finished in
                 Task { @MainActor [weak self] in
                     guard let self, self.seekID == ticket else { return }
                     self.seekID = nil
@@ -281,7 +288,8 @@ final class PlaybackService {
             }
             player.play()
         } catch {
-            errorMessage = "Audio output is unavailable. Wait for the interruption to finish or check the current output, then tap Play again."
+            errorMessage =
+                "Audio output is unavailable. Wait for the interruption to finish or check the current output, then tap Play again."
             pause()
         }
     }

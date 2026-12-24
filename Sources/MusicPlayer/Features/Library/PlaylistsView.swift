@@ -12,7 +12,9 @@ struct PlaylistsView: View {
             SavedCollections()
             Section("Your playlists") {
                 if library.playlists.isEmpty {
-                    Button { beginCreating() } label: {
+                    Button {
+                        beginCreating()
+                    } label: {
                         Label("Create your first playlist", systemImage: "plus")
                     }
                 } else {
@@ -33,7 +35,7 @@ struct PlaylistsView: View {
         }
         .alert("New Playlist", isPresented: $creating) {
             TextField("Playlist name", text: $name)
-            Button("Cancel", role: .cancel) { }
+            Button("Cancel", role: .cancel) {}
             Button("Create") { _ = library.createPlaylist(named: name) }
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -89,7 +91,9 @@ private struct PlaylistDetail: View {
                         } label: {
                             Label("Rename Playlist…", systemImage: "pencil")
                         }
-                        Button(role: .destructive) { deleting = true } label: {
+                        Button(role: .destructive) {
+                            deleting = true
+                        } label: {
                             Label("Delete Playlist…", systemImage: "trash")
                         }
                     } label: {
@@ -99,12 +103,14 @@ private struct PlaylistDetail: View {
             }
             .alert("Rename Playlist", isPresented: $renaming) {
                 TextField("Playlist name", text: $name)
-                Button("Cancel", role: .cancel) { }
+                Button("Cancel", role: .cancel) {}
                 Button("Save") { library.renamePlaylist(id, to: name) }
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .confirmationDialog("Delete “\(playlist.name)”?", isPresented: $deleting,
-                                titleVisibility: .visible) {
+            .confirmationDialog(
+                "Delete “\(playlist.name)”?", isPresented: $deleting,
+                titleVisibility: .visible
+            ) {
                 Button("Delete Playlist", role: .destructive) {
                     library.deletePlaylist(id)
                     if !library.playlists.contains(where: { $0.id == id }) { dismiss() }
@@ -124,22 +130,28 @@ private struct PlaylistMembership: View {
     @State private var query = ""
 
     var body: some View {
-        let songs = SongOrder.title.sorted(library.tracks.filter { track in
-            query.isEmpty || [track.title, track.artist, track.album].contains { $0.localizedCaseInsensitiveContains(query) }
-        })
+        let songs = SongOrder.title.sorted(
+            library.tracks.filter { track in
+                query.isEmpty
+                    || [track.title, track.artist, track.album].contains { $0.localizedCaseInsensitiveContains(query) }
+            })
         Group {
             if let playlist = library.playlists.first(where: { $0.id == id }) {
                 if library.tracks.isEmpty {
-                    ContentUnavailableView("No music yet", systemImage: "music.note",
-                                           description: Text("Import music from the Library tab first."))
+                    ContentUnavailableView(
+                        "No music yet", systemImage: "music.note",
+                        description: Text("Import music from the Library tab first."))
                 } else if songs.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else {
                     List(songs) { track in
                         let included = playlist.trackIDs.contains(track.id)
                         Button {
-                            if included { library.removeTrack(track.id, from: id) }
-                            else { library.addTrack(track.id, to: id) }
+                            if included {
+                                library.removeTrack(track.id, from: id)
+                            } else {
+                                library.addTrack(track.id, to: id)
+                            }
                         } label: {
                             HStack {
                                 VStack(alignment: .leading) {
@@ -174,8 +186,9 @@ struct HistoryView: View {
         let byID = Dictionary(uniqueKeysWithValues: library.tracks.map { ($0.id, $0) })
         Group {
             if library.history.isEmpty {
-                ContentUnavailableView("No playback history", systemImage: "clock",
-                                       description: Text("Songs appear here after playback starts."))
+                ContentUnavailableView(
+                    "No playback history", systemImage: "clock",
+                    description: Text("Songs appear here after playback starts."))
             } else {
                 List(library.history) { event in
                     if let track = byID[event.trackID] {

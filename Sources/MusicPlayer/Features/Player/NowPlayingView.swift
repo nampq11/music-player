@@ -60,7 +60,9 @@ struct NowPlayingView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     if let track = playback.currentTrack {
                         let saved = library.favoriteIDs.contains(track.id)
-                        Button { library.toggleFavorite(track.id) } label: {
+                        Button {
+                            library.toggleFavorite(track.id)
+                        } label: {
                             Image(systemName: saved ? "heart.fill" : "heart")
                         }
                         .accessibilityLabel(saved ? "Remove from Favorites" : "Add to Favorites")
@@ -128,16 +130,20 @@ private struct SeekControl: View {
         let end = playback.duration
         let value = min(max(0, pending ?? playback.position), end)
         VStack(spacing: 3) {
-            Slider(value: Binding(get: { value }, set: { seconds in
-                if dragging { pending = seconds }
-                else { playback.seek(to: seconds) }
-            }), in: 0...(end > 0 ? end : 1), onEditingChanged: { editing in
-                dragging = editing
-                if !editing, let pending {
-                    playback.seek(to: pending)
-                    self.pending = nil
+            Slider(
+                value: Binding(
+                    get: { value },
+                    set: { seconds in
+                        if dragging { pending = seconds } else { playback.seek(to: seconds) }
+                    }), in: 0...(end > 0 ? end : 1),
+                onEditingChanged: { editing in
+                    dragging = editing
+                    if !editing, let pending {
+                        playback.seek(to: pending)
+                        self.pending = nil
+                    }
                 }
-            })
+            )
             .disabled(end <= 0)
             .accessibilityLabel("Playback position")
             .accessibilityValue("\(timeString(value)) of \(timeString(end))")
@@ -168,5 +174,5 @@ private struct RoutePicker: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: AVRoutePickerView, context: Context) { }
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }

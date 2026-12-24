@@ -19,8 +19,9 @@ final class LibraryStore {
 
     init() {
         do {
-            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                      appropriateFor: nil, create: true)
+            let support = try FileManager.default.url(
+                for: .applicationSupportDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true)
             let files = try LibraryStorage(at: support.appendingPathComponent("MusicPlayer", isDirectory: true))
             let restored = try files.load()
             storage = files
@@ -33,7 +34,8 @@ final class LibraryStore {
 
     func fileURL(for track: Track) -> URL? {
         guard let stored = tracks.first(where: { $0.id == track.id }),
-              let url = storage?.readableAudioURL(for: stored) else { return nil }
+            let url = storage?.readableAudioURL(for: stored)
+        else { return nil }
         return url
     }
 
@@ -44,7 +46,10 @@ final class LibraryStore {
 
     func importFiles(_ urls: [URL]) async {
         guard !isImporting else { return }
-        guard let storage else { errorMessage = "Library storage is unavailable."; return }
+        guard let storage else {
+            errorMessage = "Library storage is unavailable."
+            return
+        }
         isImporting = true
         defer { isImporting = false }
         var failures: [String] = []
@@ -62,7 +67,9 @@ final class LibraryStore {
                             return FileManager.default.contentsEqual(atPath: old.path, andPath: file.path)
                         }?.id
                     }.value
-                    if let duplicate, tracks.contains(where: { $0.id == duplicate }) { throw CatalogError.duplicateTrack }
+                    if let duplicate, tracks.contains(where: { $0.id == duplicate }) {
+                        throw CatalogError.duplicateTrack
+                    }
                     try Task.checkCancellation()
                     try commit { try $0.insert(candidate) }
                 } catch {
@@ -82,10 +89,14 @@ final class LibraryStore {
         guard let track = tracks.first(where: { $0.id == trackID }), let storage else { return }
         do {
             try commit { try $0.remove(trackID) }
-        } catch { errorMessage = error.localizedDescription; return }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
         // Commit references before unlinking: a failed write must never break an existing track.
-        do { try storage.discard(track) }
-        catch { errorMessage = "Removed from the library, but its stored copy could not be fully deleted." }
+        do { try storage.discard(track) } catch {
+            errorMessage = "Removed from the library, but its stored copy could not be fully deleted."
+        }
     }
 
     func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }
@@ -94,7 +105,10 @@ final class LibraryStore {
         do {
             try commit { try $0.createPlaylist(named: name) }
             return catalog.playlists.last?.id
-        } catch { errorMessage = error.localizedDescription; return nil }
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
     }
     func renamePlaylist(_ id: UUID, to name: String) { edit { try $0.renamePlaylist(id, to: name) } }
     func deletePlaylist(_ id: UUID) { edit { try $0.deletePlaylist(id) } }

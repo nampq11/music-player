@@ -1,11 +1,13 @@
 import Foundation
 import Testing
+
 @testable import PlayerCore
 
 private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     let id = UUID()
-    return Track(id: id, fileName: "\(id).wav", title: title, artist: "Artist", album: "Album",
-                 duration: 5, format: "WAV", byteCount: 4, contentHash: hash)
+    return Track(
+        id: id, fileName: "\(id).wav", title: title, artist: "Artist", album: "Album",
+        duration: 5, format: "WAV", byteCount: 4, contentHash: hash)
 }
 
 @Test func legacyArrayLoadsWithoutRewritingAndVersionedRoundTripPreservesReferences() throws {
@@ -42,7 +44,10 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     let id = try #require(catalog.playlists.first?.id)
     try catalog.renamePlaylist(id, to: "Drive")
     let songs = [fixture("First"), fixture("Second"), fixture("Third"), fixture("Fourth")]
-    for song in songs { try catalog.insert(song); try catalog.addTrack(song.id, to: id) }
+    for song in songs {
+        try catalog.insert(song)
+        try catalog.addTrack(song.id, to: id)
+    }
     try catalog.addTrack(songs[0].id, to: id)
     try catalog.moveTracks(in: id, fromOffsets: IndexSet([0, 2]), toOffset: 4)
     #expect(catalog.playlists.first?.trackIDs == [songs[1].id, songs[3].id, songs[0].id, songs[2].id])
@@ -56,7 +61,8 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
 
 @Test func deletionCascadesAndHistoryRetainsRepeatedPlaysSeparatelyFromRecents() throws {
     var catalog = LibraryCatalog()
-    let a = fixture("A"), b = fixture("B")
+    let a = fixture("A")
+    let b = fixture("B")
     for song in [a, b] { try catalog.insert(song) }
     try catalog.createPlaylist(named: "Favorites for the road")
     let playlist = catalog.playlists[0].id
@@ -79,10 +85,12 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
 
 @Test func rejectsUnsafeLegacyRecordsAndUnknownOrDanglingCatalogs() throws {
     let song = fixture()
-    let bad = Track(id: song.id, fileName: "../private.wav", title: "X", artist: "Y", album: "Z",
-                    duration: 5, format: "WAV", byteCount: 4)
-    let foreign = Track(id: song.id, fileName: "\(UUID()).wav", title: "X", artist: "Y", album: "Z",
-                        duration: 5, format: "WAV", byteCount: 4)
+    let bad = Track(
+        id: song.id, fileName: "../private.wav", title: "X", artist: "Y", album: "Z",
+        duration: 5, format: "WAV", byteCount: 4)
+    let foreign = Track(
+        id: song.id, fileName: "\(UUID()).wav", title: "X", artist: "Y", album: "Z",
+        duration: 5, format: "WAV", byteCount: 4)
     for tracks in [[bad], [foreign], [song, song]] {
         #expect(throws: CatalogError.invalidIndex) {
             try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(tracks))
@@ -91,7 +99,8 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     #expect(throws: CatalogError.unknownVersion) {
         try JSONDecoder().decode(LibraryCatalog.self, from: Data(#"{"version":99}"#.utf8))
     }
-    let dangling = #"{"version":1,"tracks":[],"playlists":[],"favoriteIDs":["00000000-0000-0000-0000-000000000000"],"history":[]}"#
+    let dangling =
+        #"{"version":1,"tracks":[],"playlists":[],"favoriteIDs":["00000000-0000-0000-0000-000000000000"],"history":[]}"#
     #expect(throws: CatalogError.invalidIndex) {
         try JSONDecoder().decode(LibraryCatalog.self, from: Data(dangling.utf8))
     }
@@ -139,11 +148,14 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
 }
 
 @Test func legacyZeroSampleRateIsUnknownButVersionedInvalidPropertiesStillFailClosed() throws {
-    let a = fixture("No reported rate"), b = fixture("Known rate")
+    let a = fixture("No reported rate")
+    let b = fixture("Known rate")
     func original(_ track: Track, rate: Double) -> [String: Any] {
-        ["id": track.id.uuidString, "fileName": track.fileName, "title": track.title,
-         "artist": track.artist, "album": track.album, "duration": track.duration,
-         "format": track.format, "byteCount": track.byteCount, "sampleRate": rate]
+        [
+            "id": track.id.uuidString, "fileName": track.fileName, "title": track.title,
+            "artist": track.artist, "album": track.album, "duration": track.duration,
+            "format": track.format, "byteCount": track.byteCount, "sampleRate": rate,
+        ]
     }
     let raw = [original(a, rate: 0), original(b, rate: 44_100)]
     let old = try JSONSerialization.data(withJSONObject: raw)

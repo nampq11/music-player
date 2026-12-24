@@ -44,6 +44,20 @@ The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance devi
 
    Authenticate with Apple locally. Do not paste account credentials into chat, commit signing files or redistribute the SDK. Build/signing and device support are independent; only a signed installation on hardware can verify playback.
 
+## Swift code quality
+
+Use the Swift 6.4.4 toolchain's formatter and [SwiftLint 0.65.1](https://github.com/realm/SwiftLint/releases/tag/0.65.1). On Linux, use the release archive for your CPU and place its `swiftlint-static` executable on PATH as `swiftlint`. The static variant checks Swift syntax without SourceKit or an Apple SDK. CI pins the amd64 archive checksum.
+
+From the repository root:
+
+```sh
+git ls-files -z '*.swift' | xargs -0 -r swift format -i
+git ls-files -z '*.swift' | xargs -0 -r swift format lint --strict
+swiftlint lint --strict --no-cache
+```
+
+Stage new Swift files before running the formatter so they are included. The formatter owns layout (four spaces, 120-column target); SwiftLint's selected rules cover unsafe casts/unwraps, duplicate logic and other correctness issues, not formatting. Do not enable every rule or automatically rewrite behavior to satisfy a style warning. The checks are development-only and add no app dependencies.
+
 ## Verification and release gate
 
 Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. When the same runner has a compatible installed iOS 27 simulator, CI also installs and launches the app on a fresh profile. It prefers iPhone 15 and reports the actual model and runtime if a different iPhone profile is required. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.

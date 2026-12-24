@@ -57,12 +57,17 @@ struct SongRow: View {
             .accessibilityLabel("\(track.title), \(subtitle ?? track.artist)")
             .accessibilityValue(isCurrent ? "Current song" : "")
             Menu {
-                Button { playback.enqueue(track) } label: {
+                Button {
+                    playback.enqueue(track)
+                } label: {
                     Label("Add to Queue", systemImage: "text.append")
                 }
-                Button { library.toggleFavorite(track.id) } label: {
-                    Label(isFavorite ? "Remove from Favorites" : "Add to Favorites",
-                          systemImage: isFavorite ? "heart.slash" : "heart")
+                Button {
+                    library.toggleFavorite(track.id)
+                } label: {
+                    Label(
+                        isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                        systemImage: isFavorite ? "heart.slash" : "heart")
                 }
                 Menu {
                     ForEach(library.playlists) { playlist in
@@ -94,7 +99,9 @@ struct SongRow: View {
                         Label("Remove from Playlist", systemImage: "minus.circle")
                     }
                 } else {
-                    Button(role: .destructive) { confirmingRemoval = true } label: {
+                    Button(role: .destructive) {
+                        confirmingRemoval = true
+                    } label: {
                         Label("Remove from Library…", systemImage: "trash")
                     }
                 }
@@ -106,15 +113,17 @@ struct SongRow: View {
             }
             .accessibilityLabel("Actions for \(track.title)")
         }
-        .confirmationDialog("Remove “\(track.title)”?", isPresented: $confirmingRemoval,
-                            titleVisibility: .visible) {
+        .confirmationDialog(
+            "Remove “\(track.title)”?", isPresented: $confirmingRemoval,
+            titleVisibility: .visible
+        ) {
             Button("Remove from Library", role: .destructive) { library.removeTrack(track.id) }
         } message: {
             Text("This removes the app’s copy and its playlist entries. Your original file is not changed.")
         }
         .alert("New Playlist", isPresented: $creatingPlaylist) {
             TextField("Playlist name", text: $playlistName)
-            Button("Cancel", role: .cancel) { }
+            Button("Cancel", role: .cancel) {}
             Button("Create and Add") {
                 if let id = library.createPlaylist(named: playlistName) {
                     library.addTrack(track.id, to: id)
@@ -151,9 +160,11 @@ struct CoverArt: View {
             guard let url else { return }
             // The store supplies a bounded, local thumbnail, not the original attachment.
             let data = await Task.detached(priority: .utility) { () -> Data? in
-                guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                      info.isRegularFile == true, info.isSymbolicLink != true,
-                      let size = info.fileSize, size <= 2 * 1024 * 1024 else { return nil }
+                guard
+                    let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                    info.isRegularFile == true, info.isSymbolicLink != true,
+                    let size = info.fileSize, size <= 2 * 1024 * 1024
+                else { return nil }
                 return try? Data(contentsOf: url)
             }.value
             guard !Task.isCancelled, let data else { return }

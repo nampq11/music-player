@@ -38,8 +38,9 @@ public struct LibraryStorage: Sendable {
 
     public func readableAudioURL(for track: Track) -> URL? {
         guard let url = audioURL(for: track),
-              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-              values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+            values.isRegularFile == true, values.isSymbolicLink != true
+        else { return nil }
         return url
     }
 
@@ -64,9 +65,11 @@ public struct LibraryStorage: Sendable {
 
     /// Used inside the Files provider's coordinated read. Copy, never move or transcode.
     public func copyOriginal(at source: URL, to id: UUID, fileExtension: String) throws -> URL {
-        guard source.isFileURL, !fileExtension.isEmpty, fileExtension.utf8.allSatisfy({
-            (97...122).contains($0) || (48...57).contains($0)
-        }) else { throw CatalogError.invalidIndex }
+        guard source.isFileURL, !fileExtension.isEmpty,
+            fileExtension.utf8.allSatisfy({
+                (97...122).contains($0) || (48...57).contains($0)
+            })
+        else { throw CatalogError.invalidIndex }
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CatalogError.invalidIndex }
         let destination = music.appendingPathComponent("\(id.uuidString).\(fileExtension)")

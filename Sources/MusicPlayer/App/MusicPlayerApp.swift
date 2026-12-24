@@ -11,8 +11,9 @@ struct MusicPlayerApp: App {
             LibraryView(library: library, playback: playback)
                 .onAppear {
                     guard library.isAvailable else { return }
-                    playback.attach(tracks: library.tracks, resolveURL: { library.fileURL(for: $0) },
-                                    onFirstPlay: { library.recordPlay($0) })
+                    playback.attach(
+                        tracks: library.tracks, resolveURL: { library.fileURL(for: $0) },
+                        onFirstPlay: { library.recordPlay($0) })
                 }
                 .onChange(of: library.tracks) { _, tracks in playback.reconcile(with: tracks) }
                 .onChange(of: scenePhase) { _, phase in

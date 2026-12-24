@@ -18,10 +18,20 @@ struct NativeImportCheck {
             var number = value.littleEndian
             withUnsafeBytes(of: &number) { bytes.append(contentsOf: $0) }
         }
-        tag("RIFF"); little(UInt32(36 + frames * 2)); tag("WAVE"); tag("fmt ")
-        little(UInt32(16)); little(UInt16(1)); little(UInt16(1)); little(UInt32(44_100))
-        little(UInt32(88_200)); little(UInt16(2)); little(UInt16(16))
-        tag("data"); little(UInt32(frames * 2)); bytes.append(Data(repeating: 0, count: frames * 2))
+        tag("RIFF")
+        little(UInt32(36 + frames * 2))
+        tag("WAVE")
+        tag("fmt ")
+        little(UInt32(16))
+        little(UInt16(1))
+        little(UInt16(1))
+        little(UInt32(44_100))
+        little(UInt32(88_200))
+        little(UInt16(2))
+        little(UInt16(16))
+        tag("data")
+        little(UInt32(frames * 2))
+        bytes.append(Data(repeating: 0, count: frames * 2))
         return bytes
     }
 
@@ -59,8 +69,7 @@ struct NativeImportCheck {
         do {
             _ = try await AudioImport.prepare(broken, storage: storage)
             throw Failure.mismatch("unreadable input accepted")
-        } catch let error as Failure { throw error }
-        catch {}
+        } catch let error as Failure { throw error } catch {}
         let files = try manager.contentsOfDirectory(at: storage.music, includingPropertiesForKeys: nil)
         try require(files.map(\.lastPathComponent) == [track.fileName], "no leaked failed/duplicate copies")
         try require(try storage.load().tracks == [track], "catalog reload")
@@ -68,6 +77,8 @@ struct NativeImportCheck {
         try storage.save(catalog)
         try storage.discard(track)
         try require(try Data(contentsOf: source) == bytes, "deletion must not touch source")
-        print("Passed native import, source properties, content identity, failure cleanup, persistence and removal. No playback.")
+        print(
+            "Passed native import, source properties, content identity, failure cleanup, persistence and removal. No playback."
+        )
     }
 }

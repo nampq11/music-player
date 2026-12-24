@@ -66,7 +66,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public var hasOwnedFileName: Bool {
         guard hasSafeFileName, let dot = fileName.lastIndex(of: ".") else { return false }
         let suffix = fileName[fileName.index(after: dot)...]
-        return UUID(uuidString: String(fileName[..<dot])) == id &&
-            !suffix.isEmpty && suffix.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
+        return UUID(uuidString: String(fileName[..<dot])) == id && !suffix.isEmpty
+            && suffix.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
     }
 }

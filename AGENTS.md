@@ -18,6 +18,10 @@
 
 ## Verification
 
+- Stage new Swift files, then format before committing: `git ls-files -z '*.swift' | xargs -0 -r swift format -i`.
+- Require clean formatting: `git ls-files -z '*.swift' | xargs -0 -r swift format lint --strict`.
+- Run `swiftlint lint --strict --no-cache` with SwiftLint 0.65.1; see [tool setup](README.md#swift-code-quality). Do not introduce broad rule suppressions or behavior-changing automatic fixes.
+- Run `python3 scripts/check_source.py` for static project checks.
 - Run `swift test --package-path Packages/PlayerCore` for portable unit tests.
 - Run `xtool dev build` for the iOS build.
 - Verify background playback, interruptions, remote controls, and route changes on the physical iPhone.
