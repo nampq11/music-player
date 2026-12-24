@@ -38,10 +38,7 @@ struct LibraryView: View {
             .modifier(PlayerErrorAlert(enabled: !showingPlayer))
             .environment(library)
             .environment(playback)
-            .tint(
-                colorScheme == .dark
-                    ? Color(red: 0.79, green: 0.80, blue: 0.96)
-                    : Color(red: 0.31, green: 0.32, blue: 0.47))
+            .tint(colorScheme == .dark ? AppAccent.dark : AppAccent.light)
     }
 
     @ViewBuilder
@@ -109,6 +106,12 @@ struct LibraryView: View {
             }
             .tabItem { Label(title, systemImage: icon) }
     }
+}
+
+/// The app accent: indigo in light appearance, lavender on dark surfaces such as Now Playing.
+enum AppAccent {
+    static let light = Color(red: 0.31, green: 0.32, blue: 0.47)
+    static let dark = Color(red: 0.79, green: 0.80, blue: 0.96)
 }
 
 @available(iOS 26.1, *)
@@ -245,27 +248,27 @@ private struct SearchRequest: Equatable, Sendable {
     let term: String
     let tracks: [Track]
 
-    func search() throws -> SearchResults {
+    // Async so the work runs on the global executor instead of the main actor.
+    func search() async throws -> SearchResults {
         var matches: [Track] = []
-        var artistCounts: [String: Int] = [:]
+        var artistMatches: [Track] = []
         var albumMatches: [Track] = []
         for track in tracks {
             try Task.checkCancellation()
-            let artistMatches = track.artist.localizedCaseInsensitiveContains(term)
-            let albumMatchesTerm = track.album.localizedCaseInsensitiveContains(term)
-            if artistMatches || albumMatchesTerm || track.title.localizedCaseInsensitiveContains(term) {
-                matches.append(track)
+            guard track.matches(term) else { continue }
+            matches.append(track)
+            if track.artist.localizedCaseInsensitiveContains(term) {
+                artistMatches.append(track)
+                albumMatches.append(track)
+            } else if track.album.localizedCaseInsensitiveContains(term) {
+                albumMatches.append(track)
             }
-            if artistMatches { artistCounts[track.artist, default: 0] += 1 }
-            if artistMatches || albumMatchesTerm { albumMatches.append(track) }
         }
-        try Task.checkCancellation()
-        let songs = SongOrder.title.sorted(matches)
-        try Task.checkCancellation()
-        let artists = artistCounts.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
-        let albums = AlbumKey.representatives(in: albumMatches)
-        try Task.checkCancellation()
-        return SearchResults(request: self, songs: songs, artists: artists, albums: albums)
+        return SearchResults(
+            request: self,
+            songs: SongOrder.title.sorted(matches),
+            artists: artistCounts(in: artistMatches),
+            albums: AlbumKey.representatives(in: albumMatches))
     }
 }
 
@@ -302,12 +305,8 @@ private struct SearchView: View {
             // Do not sort a large local library on the main actor for every keystroke.
             do {
                 try await Task.sleep(for: .milliseconds(120))
-                let operation = Task.detached(priority: .userInitiated) { try request.search() }
-                let value = try await withTaskCancellationHandler {
-                    try await operation.value
-                } onCancel: {
-                    operation.cancel()
-                }
+                let value = try await request.search()
+                // A cancelled search must not overwrite the results of the one that replaced it.
                 try Task.checkCancellation()
                 results = value
             } catch {
@@ -328,11 +327,7 @@ private struct SearchView: View {
                     if !results.artists.isEmpty {
                         Section("Artists") {
                             ForEach(results.artists, id: \.key) { artist in
-                                NavigationLink {
-                                    SongCollection(kind: .artist(artist.key))
-                                } label: {
-                                    ArtistLabel(name: artist.key, songCount: artist.value)
-                                }
+                                artistLink(artist.key, songCount: artist.value)
                             }
                         }
                     }

@@ -63,6 +63,12 @@ struct AlbumKey: Hashable, Sendable {
     }
 }
 
+/// Each artist with its number of tracks, in display order.
+func artistCounts(in tracks: some Sequence<Track>) -> [(key: String, value: Int)] {
+    let counts = tracks.reduce(into: [String: Int]()) { $0[$1.artist, default: 0] += 1 }
+    return counts.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+}
+
 struct LibraryBrowser: View {
     let importMusic: () -> Void
     @Environment(LibraryStore.self) private var library
@@ -164,14 +170,8 @@ struct LibraryBrowser: View {
     }
 
     private var artistList: some View {
-        let counts = library.tracks.reduce(into: [String: Int]()) { $0[$1.artist, default: 0] += 1 }
-        let artists = counts.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
-        return List(artists, id: \.key) { artist in
-            NavigationLink {
-                SongCollection(kind: .artist(artist.key))
-            } label: {
-                ArtistLabel(name: artist.key, songCount: artist.value)
-            }
+        List(artistCounts(in: library.tracks), id: \.key) { artist in
+            artistLink(artist.key, songCount: artist.value)
         }
         .listStyle(.plain)
     }
@@ -222,6 +222,14 @@ struct ArtistLabel: View {
             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+func artistLink(_ name: String, songCount: Int) -> some View {
+    NavigationLink {
+        SongCollection(kind: .artist(name))
+    } label: {
+        ArtistLabel(name: name, songCount: songCount)
     }
 }
 

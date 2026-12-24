@@ -16,7 +16,6 @@ struct NowPlayingView: View {
         var id: Self { self }
     }
 
-    private let lavender = Color(red: 0.79, green: 0.80, blue: 0.96)
     private var backdrop: Color {
         contrast == .increased ? .black : Color(red: 0.11, green: 0.11, blue: 0.16)
     }
@@ -63,7 +62,7 @@ struct NowPlayingView: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .tint(lavender)
+        .tint(AppAccent.dark)
         .presentationBackground(backdrop)
         .modifier(PlayerErrorAlert(enabled: detail == nil))
         // The listening surface is dark; the native detail sheets follow the user's appearance.
@@ -140,7 +139,7 @@ struct NowPlayingView: View {
                     .font(.title)
                     .frame(width: 70, height: 70)
                     .foregroundStyle(backdrop)
-                    .background(lavender, in: Circle())
+                    .background(AppAccent.dark, in: Circle())
             }
             .accessibilityLabel(playback.playbackRequested ? "Pause" : "Play")
             Spacer(minLength: 0)
@@ -166,7 +165,7 @@ struct NowPlayingView: View {
             Image(systemName: icon)
                 .foregroundStyle(active ? backdrop : .secondary)
                 .frame(width: 44, height: 44)
-                .background(active ? lavender : Color.clear, in: Circle())
+                .background(active ? AppAccent.dark : Color.clear, in: Circle())
         }
         .accessibilityLabel(title)
         .accessibilityValue(value)

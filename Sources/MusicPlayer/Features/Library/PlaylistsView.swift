@@ -92,14 +92,17 @@ struct PlaylistsView: View {
     }
 
     private var playlistRows: some View {
+        // Avoid indexing the whole library on every render; only playlist tracks can supply a cover.
+        let wanted = Set(library.playlists.flatMap(\.trackIDs))
         let artwork = Dictionary(
-            uniqueKeysWithValues: library.tracks.lazy.filter { $0.artworkAvailable == true }.map { ($0.id, $0) })
+            uniqueKeysWithValues: library.tracks.lazy.filter { $0.artworkAvailable == true && wanted.contains($0.id) }
+                .map { ($0.id, $0) })
         return ForEach(library.playlists) { playlist in
             HStack(spacing: 4) {
                 NavigationLink {
                     PlaylistDetail(id: playlist.id)
                 } label: {
-                    let cover = artwork.isEmpty ? nil : playlist.trackIDs.lazy.compactMap { artwork[$0] }.first
+                    let cover = playlist.trackIDs.lazy.compactMap { artwork[$0] }.first
                     HStack(spacing: 12) {
                         CoverArt(url: cover.flatMap { library.artworkURL(for: $0) }, placeholder: "music.note.list")
                             .frame(width: 56, height: 56)
