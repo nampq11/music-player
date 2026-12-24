@@ -88,6 +88,40 @@ private func track(_ title: String) -> Track {
     #expect(queue.currentEntryID == original[1])
 }
 
+@Test func anEmptyQueueIsNeverShuffled() throws {
+    let songs = (1...3).map { track("Track \($0)") }
+    func shuffledQueue() -> PlaybackQueue {
+        var queue = PlaybackQueue()
+        queue.replace(with: songs, startingAt: songs[0].id)
+        queue.toggleShuffle()
+        return queue
+    }
+    var empty = PlaybackQueue()
+    empty.toggleShuffle()
+    #expect(!empty.isShuffled)
+
+    // Draining the queue ends shuffle, so songs queued afterwards play in the order shown.
+    var queue = shuffledQueue()
+    for entry in queue.entries { queue.removeEntry(entry.id) }
+    #expect(queue.entries.isEmpty && !queue.isShuffled)
+    for song in songs { queue.enqueue(song) }
+    #expect(!queue.isShuffled && queue.tracks == songs)
+
+    // So does reconciling away every track, or a replacement that finds none of them.
+    queue = shuffledQueue()
+    queue.reconcile(with: [])
+    #expect(queue.entries.isEmpty && !queue.isShuffled)
+    queue = shuffledQueue()
+    #expect(queue.replace(with: songs, startingAt: UUID()) == nil && !queue.isShuffled)
+
+    // A bookmark cannot claim shuffle without entries.
+    let absent = try JSONEncoder().encode(PlaybackBookmark(queue: PlaybackQueue(), position: 0))
+    let json = try #require(JSONSerialization.jsonObject(with: absent) as? [String: Any])
+    let claimed = try JSONSerialization.data(withJSONObject: json.merging(["originalOrder": []]) { _, new in new })
+    let bookmark = try JSONDecoder().decode(PlaybackBookmark.self, from: claimed)
+    #expect(throws: CocoaError.self) { try bookmark.restore(using: songs) }
+}
+
 @Test func explicitSkippingAndAutomaticRepeatAreDistinct() {
     let a = track("A"), b = track("B")
     var queue = PlaybackQueue()

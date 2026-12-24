@@ -15,10 +15,11 @@ public struct QueueEntry: Identifiable, Equatable, Sendable {
 }
 
 public struct PlaybackQueue: Sendable {
+    // Stable occurrence IDs allow the same song to appear more than once.
     public private(set) var entries: [QueueEntry] = []
     public private(set) var currentIndex: Int?
     public private(set) var repeatMode: RepeatMode = .off
-    // Stable occurrence IDs allow the same song to appear more than once.
+    // The order before shuffling. An empty queue is never shuffled.
     fileprivate var unshuffledOrder: [UUID]?
 
     public var tracks: [Track] { entries.map(\.track) }
@@ -37,7 +38,7 @@ public struct PlaybackQueue: Sendable {
         guard let index = entries.firstIndex(where: { $0.track.id == id }) else {
             entries = []
             currentIndex = nil
-            unshuffledOrder = shuffle ? [] : nil
+            unshuffledOrder = nil
             return nil
         }
         currentIndex = index
@@ -100,7 +101,7 @@ public struct PlaybackQueue: Sendable {
             entries = order.compactMap { byID[$0] }
             currentIndex = entries.firstIndex { $0.id == selected }
             unshuffledOrder = nil
-        } else {
+        } else if !entries.isEmpty {
             unshuffledOrder = entries.map(\.id)
             let start = currentIndex.map { $0 + 1 } ?? 0
             entries[start...].shuffle()
@@ -126,6 +127,7 @@ public struct PlaybackQueue: Sendable {
         let selected = currentEntryID
         entries.remove(at: index)
         unshuffledOrder?.removeAll { $0 == id }
+        if entries.isEmpty { unshuffledOrder = nil }
         if selected == id {
             currentIndex = entries.isEmpty ? nil : min(index, entries.count - 1)
         } else {
@@ -140,6 +142,7 @@ public struct PlaybackQueue: Sendable {
         entries = entries.compactMap { entry in catalog[entry.track.id].map { QueueEntry($0, id: entry.id) } }
         let available = Set(entries.map(\.id))
         unshuffledOrder?.removeAll { !available.contains($0) }
+        if entries.isEmpty { unshuffledOrder = nil }
         let selected = next ?? entries.last?.id
         currentIndex = entries.firstIndex { $0.id == selected }
     }
@@ -179,7 +182,7 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
         guard version == Self.currentVersion else { throw CatalogError.unknownVersion }
         guard ids.count == entries.count, seconds.isFinite, seconds >= 0,
               (selected.map(ids.contains) ?? entries.isEmpty),
-              originalOrder.map({ $0.count == ids.count && Set($0) == ids }) ?? true
+              originalOrder.map({ !$0.isEmpty && $0.count == ids.count && Set($0) == ids }) ?? true
         else { throw CocoaError(.fileReadCorruptFile) }
         let catalog = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let known = entries.compactMap { ref in catalog[ref.trackID].map { QueueEntry($0, id: ref.id) } }
