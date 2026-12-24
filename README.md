@@ -5,8 +5,8 @@ An offline iPhone player for audio files you own or have permission to use. Buil
 ## Listen
 
 1. Open **Library → Import music**, choose one or more files in Files and allow any file provider to finish downloading its local copy. After import, that provider and network are not required for playback.
-2. Browse Songs, Albums or Artists, or use Search. Tap a song to play its collection. Open a song’s actions to favorite it, queue it, add it to a playlist or remove the app’s copy. Removing the app’s copy never removes the original in Files.
-3. Tap the mini player for Now Playing, output routing, shuffle/repeat, sleep timer, queue editing and Audio Information. Settings also provides the timer, queue, audio information and history clearing. The queue reopens paused at the saved position, never playing unexpectedly.
+2. Browse Songs, Albums or Artists, or use the dedicated Search tab to find tracks, albums and artists. Tap a song to play its collection. Open a song’s actions to favorite it, queue it, add it to a playlist or remove the app’s copy. Removing the app’s copy never removes the original in Files.
+3. Tap the mini player for Now Playing, output routing, shuffle/repeat, sleep timer and the queue sheet. Open the Now Playing options menu for Audio Information. The Library options menu opens Settings, which also provides the timer, queue, audio information and history clearing. The queue reopens paused at the saved position, never playing unexpectedly.
 
 Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M4A) depend on the **actual container and decoder**, not the extension. AIFF and CAF are also admitted when readable. Unplayable and protected assets are rejected. Identical file bytes are treated as duplicates; different encodings of the same song are not. Only extracted cover thumbnails are resized.
 
@@ -60,7 +60,7 @@ Stage new Swift files before running the formatter so they are included. The for
 
 ## Verification and release gate
 
-Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. When the same runner has a compatible installed iOS 27 simulator, CI also installs and launches the app on a fresh profile. It prefers iPhone 15 and reports the actual model and runtime if a different iPhone profile is required. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
+Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. When the same runner has a compatible installed iOS 27 simulator, CI also installs and launches the app on a fresh profile, then captures empty and populated library screenshots in light and dark appearance using synthetic metadata and a paused silent-file checkpoint. The screenshots are available as the short-lived `simulator-ui-previews` artifact; they are not a pixel-diff or playback test. It prefers iPhone 15 and reports the actual model and runtime if a different iPhone profile is required. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
 
 Before shipping on the target phone:
 
@@ -68,7 +68,7 @@ Before shipping on the target phone:
 - [ ] Disable network; play, pause, resume, seek and advance. Compare source and stored file digests for an authorized test import. Read source properties and active session rate separately.
 - [ ] Create/edit a playlist, favorite a song, review history, reorder a repeated song in the queue, exercise all repeat/shuffle states and timer expiry. Remove the current track and reopen the app; verify paused restoration and intact originals.
 - [ ] Lock the display and use Lock Screen and Control Center. Test an interruption with and without an end notification, manual recovery, wired disconnect without speaker leakage, Bluetooth and AirPlay changes, and sleep timer expiry while locked.
-- [ ] Check VoiceOver, large Dynamic Type, light/dark appearance, responsiveness, storage failure, peak memory on a large embedded cover and sustained energy on a representative library.
+- [ ] Check VoiceOver, large Dynamic Type, Reduce Motion, light/dark appearance, native tab minimization, mini player, search and queue presentation, responsiveness, storage failure, peak memory on a large embedded cover and sustained energy on a representative library.
 
 There is no verified gapless, ReplayGain, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
 
