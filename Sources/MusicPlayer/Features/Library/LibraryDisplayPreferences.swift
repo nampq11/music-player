@@ -1,3 +1,4 @@
+import PlayerCore
 import SwiftUI
 
 enum LibrarySection: String, CaseIterable, Sendable {
@@ -32,6 +33,7 @@ extension EnvironmentValues {
 }
 
 struct LibraryDisplaySettingsView: View {
+    @Environment(LibraryStore.self) private var library
     private var preferences = LibraryDisplayPreferences()
 
     var body: some View {
@@ -49,6 +51,13 @@ struct LibraryDisplaySettingsView: View {
                 }
             } footer: {
                 Text("Applies when opening the Library in a new app session.")
+            }
+            Section("Sort songs") {
+                Picker("Order", selection: Binding(get: { library.songOrder }, set: library.setSongOrder)) {
+                    ForEach(SongOrder.allCases, id: \.self) { order in
+                        Text(order.rawValue).tag(order)
+                    }
+                }
             }
         }
         .navigationTitle("Library Settings")

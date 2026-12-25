@@ -26,8 +26,13 @@ struct LibraryBrowser: View {
     let importMusic: () -> Void
     @Environment(LibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var section = LibrarySection.songs
-    @State private var showingSettings = false
+    @Environment(\.libraryDisplay) private var display
+    @State private var selectedSection: LibrarySection?
+    @State private var destination: Destination?
+
+    private enum Destination: Hashable { case customize, settings }
+
+    private var section: LibrarySection { selectedSection ?? display.defaultSection }
     private var order: SongOrder { library.songOrder }
 
     var body: some View {
@@ -44,21 +49,16 @@ struct LibraryBrowser: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    browsePicker
-                        .padding(.horizontal)
-                        .padding(.vertical, 8)
-                    CollectionPlaybackControls(collection: section.rawValue) { tracksInSection }
-                        .padding(.horizontal)
-                        .padding(.bottom, 8)
+                    VStack(spacing: 8) {
+                        browsePicker
+                        CollectionPlaybackControls(collection: section.rawValue) { tracksInSection }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
                     switch section {
                     case .songs:
-                        List {
-                            Section(order == .newest ? "Recently added" : "By \(order.rawValue.lowercased())") {
-                                SongRows(tracks: order.sorted(library.tracks))
-                            }
-                            .textCase(nil)
-                        }
-                        .listStyle(.plain)
+                        List { SongRows(tracks: order.sorted(library.tracks)) }
+                            .listStyle(.plain)
                     case .albums: albumBrowser
                     case .artists: artistList
                     }
@@ -75,7 +75,8 @@ struct LibraryBrowser: View {
                         }
                         Divider()
                     }
-                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                    Button("Customize Library", systemImage: "slider.horizontal.3") { destination = .customize }
+                    Button("Settings", systemImage: "gearshape") { destination = .settings }
                 } label: {
                     Label("Library options", systemImage: "ellipsis")
                 }
@@ -83,7 +84,16 @@ struct LibraryBrowser: View {
                     .disabled(library.isImporting)
             }
         }
-        .navigationDestination(isPresented: $showingSettings) { SettingsView() }
+        .onAppear {
+            // Changing the default affects the next Library session, not the section currently open.
+            if selectedSection == nil { selectedSection = display.defaultSection }
+        }
+        .navigationDestination(item: $destination) { target in
+            switch target {
+            case .customize: LibraryDisplaySettingsView()
+            case .settings: SettingsView()
+            }
+        }
     }
 
     private var tracksInSection: [Track] {
@@ -95,7 +105,7 @@ struct LibraryBrowser: View {
     }
 
     @ViewBuilder private var browsePicker: some View {
-        let picker = Picker("Browse library", selection: $section) {
+        let picker = Picker("Browse library", selection: Binding(get: { section }, set: { selectedSection = $0 })) {
             ForEach(LibrarySection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
         if typeSize.isAccessibilitySize {
@@ -114,12 +124,13 @@ struct LibraryBrowser: View {
             .listStyle(.plain)
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 16)], alignment: .leading, spacing: 20) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 14)], alignment: .leading, spacing: 18) {
                     ForEach(albums, id: \.key) { album in
                         albumLink(album.key, representative: album.value, tile: true)
                     }
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
         }
     }
@@ -146,21 +157,27 @@ struct AlbumLabel: View {
     let artwork: URL?
     var tile = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.libraryDisplay) private var display
 
     var body: some View {
+        let compact = !tile && display.compactRows && !typeSize.isAccessibilitySize
+        let coverSize: CGFloat = compact ? 36 : 48
         let layout =
             tile ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            CoverArt(url: artwork)
-                .aspectRatio(1, contentMode: .fit)
-                .frame(width: tile ? nil : 54, height: tile ? nil : 54)
+            if display.showsArtwork || tile {
+                // Grid tiles retain their dimensions and scroll identity when artwork is switched off.
+                CoverArt(url: display.showsArtwork ? artwork : nil)
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(width: tile ? nil : coverSize, height: tile ? nil : coverSize)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.name).font(.headline)
-                Text(album.artist).font(.subheadline).foregroundStyle(.secondary)
+                Text(album.name).font(.body.weight(.medium))
+                Text(album.artist).font(compact ? .footnote : .subheadline).foregroundStyle(.secondary)
             }
             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -170,21 +187,25 @@ struct ArtistLabel: View {
     let name: String
     let songCount: Int
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.libraryDisplay) private var display
 
     var body: some View {
-        HStack(spacing: 12) {
+        let compact = display.compactRows && !typeSize.isAccessibilitySize
+        let size: CGFloat = compact ? 34 : 42
+        HStack(spacing: 10) {
             Image(systemName: "person")
-                .font(.title3)
+                .font(.body)
                 .foregroundStyle(.tint)
-                .frame(width: 44, height: 44)
-                .background(.tint.opacity(0.12), in: Circle())
+                .frame(width: size, height: size)
+                .background(.tint.opacity(0.09), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.headline)
-                Text(songCountLabel(songCount)).font(.subheadline).foregroundStyle(.secondary)
+                Text(name).font(.body.weight(.medium))
+                Text(songCountLabel(songCount)).font(compact ? .footnote : .subheadline).foregroundStyle(.secondary)
             }
             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
         }
+        .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
     }
 }
@@ -219,6 +240,8 @@ enum CollectionKind {
 struct SongCollection: View {
     let kind: CollectionKind
     @Environment(LibraryStore.self) private var library
+    @Environment(\.libraryDisplay) private var display
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let tracks = tracksInCollection
@@ -227,13 +250,19 @@ struct SongCollection: View {
                 ContentUnavailableView("No songs yet", systemImage: "music.note.list")
             } else {
                 List {
+                    overview(for: tracks)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 8, trailing: 16))
+                        .listRowSeparator(.hidden)
                     CollectionPlaybackControls(collection: kind.title) { tracks }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
+                        .listRowSeparator(.hidden)
                     SongRows(tracks: tracks)
                 }
                 .listStyle(.plain)
             }
         }
         .navigationTitle(kind.title)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if case .album = kind, !tracks.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -244,6 +273,42 @@ struct SongCollection: View {
                     }
                 }
             }
+        }
+    }
+
+    private func overview(for tracks: [Track]) -> some View {
+        let count = songCountLabel(tracks.count)
+        let layout =
+            typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
+        let albumArtist: String? = if case .album(let album) = kind { album.artist } else { nil }
+        let artwork: URL? =
+            if case .album(let album) = kind, display.showsArtwork {
+                // Use the same first available cover in library insertion order as the album browser.
+                library.tracks.first { AlbumKey($0) == album && $0.artworkAvailable == true }
+                    .flatMap { library.artworkURL(for: $0) }
+            } else { nil }
+        let symbol: String =
+            switch kind {
+            case .album: "music.note"
+            case .artist: "person"
+            case .favorites: "heart"
+            case .recent: "clock"
+            }
+        return layout {
+            if display.showsArtwork {
+                CoverArt(url: artwork, placeholder: symbol)
+                    .frame(width: 84, height: 84)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(kind.title).font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if let albumArtist {
+                    Text(albumArtist).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(count).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -263,6 +328,7 @@ struct CollectionPlaybackControls: View {
     let tracks: () -> [Track]
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let layout =
@@ -271,16 +337,20 @@ struct CollectionPlaybackControls: View {
             Button {
                 playback.playCollection(tracks(), shuffled: false)
             } label: {
-                Label("Play All", systemImage: "play.fill").frame(maxWidth: .infinity, minHeight: 44)
+                Label("Play All", systemImage: "play.fill")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
             }
+            .buttonStyle(.borderedProminent)
             .accessibilityLabel("Play All, \(collection)")
             Button {
                 playback.playCollection(tracks(), shuffled: true)
             } label: {
                 Label("Shuffle All", systemImage: "shuffle").frame(maxWidth: .infinity, minHeight: 44)
             }
+            .buttonStyle(.bordered)
             .accessibilityLabel("Shuffle All, \(collection)")
         }
-        .buttonStyle(.bordered)
+        .font(.subheadline.weight(.semibold))
     }
 }
