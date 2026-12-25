@@ -213,6 +213,7 @@ struct AudioInformationView: View {
 
 struct SettingsView: View {
     @Environment(LibraryStore.self) private var library
+    @Environment(PlaybackService.self) private var playback
     @State private var confirmingClear = false
 
     var body: some View {
@@ -221,6 +222,30 @@ struct SettingsView: View {
                 SleepTimerMenu()
                 NavigationLink("Playback Queue") { PlaybackQueueView() }
                 NavigationLink("Audio Information") { AudioInformationView() }
+            }
+            Section {
+                Picker(
+                    "ReplayGain",
+                    selection: Binding(
+                        get: { playback.replayGainMode },
+                        set: { playback.setReplayGainMode($0) }
+                    )
+                ) {
+                    Text("Off").tag(ReplayGainMode.off)
+                    Text("Track").tag(ReplayGainMode.track)
+                    Text("Album").tag(ReplayGainMode.album)
+                }
+                if library.isRefreshingReplayGain {
+                    ProgressView("Refreshing ReplayGain tags…")
+                } else if library.tracks.contains(where: { $0.replayGain == nil }) {
+                    Button("Refresh ReplayGain Tags") { Task { await library.refreshReplayGainTags() } }
+                }
+            } header: {
+                Text("ReplayGain (attenuation only)")
+            } footer: {
+                Text(
+                    "Reduces louder tagged songs without boosting quieter songs. Falls back to the other gain or full player volume. Off restores original playback volume."
+                )
             }
             Section {
                 LabeledContent("Songs", value: String(library.tracks.count))

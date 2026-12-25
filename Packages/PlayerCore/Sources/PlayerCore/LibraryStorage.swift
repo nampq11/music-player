@@ -97,6 +97,7 @@ public struct LibraryStorage: Sendable {
                 if firstFailure == nil { firstFailure = error }
             }
         }
+        do { try removeLyrics(for: track.id) } catch { if firstFailure == nil { firstFailure = error } }
         if let firstFailure { throw firstFailure }
     }
 

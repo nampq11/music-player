@@ -163,6 +163,7 @@ enum AudioImport {
                 let bits = Int(asbd?.mBitsPerChannel ?? 0)
                 let (digest, size) = try fingerprint(url)
                 let artwork = await saveThumbnail(metadata, to: artworkURL)
+                let replayGain = try? ReplayGainTags.read(from: url)
                 try Task.checkCancellation()
                 return Track(
                     id: id, fileName: url.lastPathComponent,
@@ -172,7 +173,7 @@ enum AudioImport {
                     sampleRate: rate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
                     codec: asbd.map { codecName($0.mFormatID) },
                     channels: channelCount > 0 ? channelCount : nil, bitDepth: bits > 0 ? bits : nil,
-                    contentHash: digest, artworkAvailable: artwork, albumTags: albumTags)
+                    contentHash: digest, artworkAvailable: artwork, albumTags: albumTags, replayGain: replayGain)
             } catch {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.removeItem(at: artworkURL)
@@ -306,14 +307,32 @@ enum AudioImport {
         return nil
     }
 
-    /// Read only UUID-owned regular files; nil metadata is retriable, whereas an empty tag set is a completed scan.
     @concurrent
     static func refreshAlbumTags(for tracks: [Track], storage: LibraryStorage) async throws -> [UUID: AlbumTags] {
-        var updates: [UUID: AlbumTags] = [:]
+        try await scanOwnedTags(tracks, storage: storage) { url in
+            try await readAlbumTags(in: LocalAudioAsset.open(url))
+        }
+    }
+
+    @concurrent
+    static func refreshReplayGainTags(for tracks: [Track], storage: LibraryStorage) async throws -> [UUID:
+        ReplayGainTags]
+    {
+        try await scanOwnedTags(tracks, storage: storage) { url in
+            try ReplayGainTags.read(from: url)
+        }
+    }
+
+    /// Read only UUID-owned regular files; nil metadata is retriable, whereas an empty tag set is a completed scan.
+    @concurrent
+    private static func scanOwnedTags<Tag: Sendable>(
+        _ tracks: [Track], storage: LibraryStorage, read: @Sendable (URL) async throws -> Tag
+    ) async throws -> [UUID: Tag] {
+        var updates: [UUID: Tag] = [:]
         for track in tracks {
             try Task.checkCancellation()
             guard let url = storage.readableAudioURL(for: track) else { continue }
-            updates[track.id] = try? await readAlbumTags(in: LocalAudioAsset.open(url))
+            updates[track.id] = try? await read(url)
         }
         return updates
     }

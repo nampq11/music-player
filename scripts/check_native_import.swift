@@ -146,6 +146,49 @@ struct NativeImportCheck {
         print("Passed local artwork loading, cache reuse, missing/corrupt covers and selection invalidation.")
     }
 
+    /// Use a non-song fixture in an ID3 USLT frame; the accompanying audio contains only silence.
+    private static func checkLocalLyrics(storage: LibraryStorage, root: URL) async throws {
+        let sample = "Fixture value 7"
+        let body = Data([0, 101, 110, 103, 0]) + Data(sample.utf8)  // Encoding, language, empty descriptor, plain text.
+        let tag = Data("USLT".utf8) + Data([0, 0, 0, UInt8(body.count), 0, 0]) + body
+        var bytes = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, UInt8(tag.count)]) + tag
+        let frame = Data([0xff, 0xfb, 0x90, 0x00]) + Data(repeating: 0, count: 413)
+        for _ in 0..<8 { bytes.append(frame) }
+        let source = root.appendingPathComponent("LocalLyrics.mp3")
+        try bytes.write(to: source)
+        let track = try await AudioImport.prepare(source, storage: storage)
+        guard case .embedded(let embedded) = await LocalLyrics.load(for: track, from: storage) else {
+            throw Failure.mismatch("ID3 embedded lyric metadata unavailable")
+        }
+        try require(embedded.untimedLines == [sample], "embedded metadata remains plain text")
+
+        let selection = root.appendingPathComponent("Selected.lrc")
+        let fileBytes = Data("[00:00.10]Fixture value 9".utf8)
+        try fileBytes.write(to: selection)
+        let link = root.appendingPathComponent("Linked.lrc")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: selection)
+        do {
+            _ = try await LocalLyrics.readSelection(link)
+            throw Failure.mismatch("a selected lyric link was accepted")
+        } catch LyricsError.unsafeFile {}
+        let imported = try await LocalLyrics.readSelection(selection)
+        try storage.saveLyrics(imported, for: track.id)
+        guard case .imported(let restored) = await LocalLyrics.load(for: track, from: storage) else {
+            throw Failure.mismatch("selected local lyric file did not take precedence")
+        }
+        try require(restored.activeRange(at: 0.1) == 0..<1, "selected timestamp")
+        try storage.removeLyrics(for: track.id)
+        guard case .embedded(let fallback) = await LocalLyrics.load(for: track, from: storage) else {
+            throw Failure.mismatch("removing sidecar must restore the embedded fallback")
+        }
+        try require(fallback == embedded, "embedded metadata after removing sidecar")
+        guard let copy = storage.readableAudioURL(for: track) else { throw Failure.mismatch("owned lyric audio path") }
+        try require(try Data(contentsOf: copy) == bytes, "lyrics must not rewrite audio")
+        try require(try Data(contentsOf: selection) == fileBytes, "selected LRC bytes untouched")
+        try storage.discard(track)
+        print("Passed embedded lyric extraction, coordinated local association and removal; no playback.")
+    }
+
     /// Creates an isolated, synthetic library for a paused simulator UI smoke.
     /// Never loaded by the shipping app except through its normal on-disk catalog reader.
     private static func makePreviewLibrary(at root: URL, thumbnail: URL) throws {
@@ -212,6 +255,7 @@ struct NativeImportCheck {
         let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
         defer { try? manager.removeItem(at: root) }
         try await checkBulkImport(root: root.resolvingSymlinksInPath())
+        try await checkLocalLyrics(storage: storage, root: root)
         try await checkTaggedImport(storage: storage, root: root)
         let bytes = silentWAV()
         let source = root.appendingPathComponent("Source.wav")
@@ -224,6 +268,7 @@ struct NativeImportCheck {
         try require(track.sampleRate == 44_100 && track.channels == 1 && track.bitDepth == 16, "PCM format")
         try require(abs(track.duration - 0.1) <= 1 / 44_100.0 && track.byteCount == bytes.count, "source length")
         try require(track.albumTags == AlbumTags(), "untagged local file was inspected")
+        try require(track.replayGain == ReplayGainTags(), "untagged ReplayGain header was inspected")
         try require(track.title == "Source" && track.contentHash?.count == 64, "title fallback and fingerprint")
 
         var catalog = try storage.load()
@@ -391,15 +436,17 @@ struct NativeImportCheck {
         for (frame, text) in [
             ("TALB", "Two Discs"), ("TPE1", "Guest"), ("TPE2", "Collection"),
             ("TRCK", "03/12"), ("TPOS", "2/2"),
+            ("TXXX", "REPLAYGAIN_TRACK_GAIN\0-6.0 dB"),
+            ("TXXX", "REPLAYGAIN_TRACK_PEAK\u{0}1.05"),
         ] {
             let value = [UInt8(0)] + Array(text.utf8)  // Latin-1 text frame
             tags.append(contentsOf: frame.utf8)
             tags.append(contentsOf: [0, 0, 0, UInt8(value.count), 0, 0])
             tags.append(contentsOf: value)
         }
-        // The complete tag fits in one synchsafe byte.
-        try require(tags.count < 128, "fixture tag too large")
-        var bytes = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, UInt8(tags.count)])
+        // The complete tag fits in two synchsafe bytes.
+        try require(tags.count < 16_384, "fixture tag too large")
+        var bytes = Data([73, 68, 51, 3, 0, 0, 0, 0, UInt8(tags.count >> 7), UInt8(tags.count & 127)])
         bytes.append(tags)
         let silentFrame = Data([0xff, 0xfb, 0x90, 0x00]) + Data(repeating: 0, count: 413)
         for _ in 0..<8 { bytes.append(silentFrame) }
@@ -409,9 +456,13 @@ struct NativeImportCheck {
         let expected = AlbumTags(artist: "Collection", disc: 2, track: 3)
         try require(imported.artist == "Guest" && imported.album == "Two Discs", "performer and album")
         try require(imported.albumTags == expected, "ID3 album artist, disc and track")
+        let expectedGain = ReplayGainTags(trackGain: -6, trackPeak: 1.05)
+        try require(imported.replayGain == expectedGain, "ID3 ReplayGain metadata")
         try FileManager.default.removeItem(at: source)  // Refresh must need only the app-owned copy.
         let refreshed = try await AudioImport.refreshAlbumTags(for: [imported], storage: storage)
-        try require(refreshed[imported.id] == expected, "refresh from owned copy")
+        try require(refreshed[imported.id] == expected, "album refresh from owned copy")
+        let refreshedGain = try await AudioImport.refreshReplayGainTags(for: [imported], storage: storage)
+        try require(refreshedGain[imported.id] == expectedGain, "ReplayGain refresh from owned copy")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("tagged copy") }
         try require(try Data(contentsOf: copy) == bytes, "metadata scan must not rewrite audio")
         try storage.discard(imported)

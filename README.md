@@ -15,6 +15,10 @@ Use **Play All** for the displayed order or **Shuffle All** to start a shuffled 
 
 For music imported by earlier versions, open **Library → Settings → Refresh Album Details** to pick up supported album artist, disc and track tags. This reads only the app’s existing copies; no reimport is needed.
 
+For offline lyrics, open **Now Playing → More playback options → Lyrics**. The app shows supported embedded lyric text from the app-owned audio file. Open **Lyrics options → Import Lyrics File…** to associate a local .lrc file you are authorized to use; the app copies the selected bytes, leaving the original unchanged. Valid timestamps highlight the corresponding lines, while untimed text is readable without inferred timing. Supported file encodings are UTF-8 (optional BOM) and UTF-16 with BOM; oversized, unsupported and empty files show a readable error. Remove the imported lyric file to return to embedded lyrics. No lyrics are fetched online.
+
+**Settings → ReplayGain (attenuation only)** is Off by default. Track or Album reduces level using supported local ReplayGain tags (ordinary ID3 TXXX and FLAC Vorbis comments); the other gain is used if the selected one is missing. Missing gains use unity. Quieter tracks cannot be boosted, and other tagging formats such as M4A freeform tags are not supported. Use **Refresh ReplayGain Tags** for earlier imports. No audio bytes or system volume settings are changed.
+
 Open **Library → Settings → Library Storage** to see the logical sizes of recognized library files. Use **Edit** to select multiple songs, then confirm **Remove Selected**. Only the app’s selected copies and saved references are removed; Files originals are unaffected. Unindexed UUID-named files are listed separately and never automatically cleaned.
 
 ## Back up and recover a library
@@ -100,11 +104,13 @@ Before shipping on the target phone:
 - [ ] With VoiceOver on, check the collection-specific Play All and Shuffle All labels, focus order, light/dark appearance and largest text size. Start a tagged multi-disc compilation and a playlist; verify the first song, shuffle/unshuffle, return from background, and paused restoration. Empty collections have no playback controls.
 - [ ] Create/edit a playlist, favorite a song, review history, reorder a repeated song in the queue, exercise all repeat/shuffle states and timer expiry. Remove the current track and reopen the app; verify paused restoration and intact originals.
 - [ ] On both Lock Screen and Control Center, switch between two authorized tracks with different covers, then one without a cover. The artwork should follow immediately or clear while loading; verify pause/resume, seek, next and previous still work.
+- [ ] Open Lyrics on tracks with authorized embedded text, timed and untimed .lrc files, and no lyrics. Verify association persists offline, malformed input leaves the prior association intact, seeking/repeating/changing songs highlights only supplied times, VoiceOver reads the current-line state, and removal does not affect the original audio or selected lyric file.
 - [ ] Lock the display. Test an interruption with and without an end notification, manual recovery, wired disconnect without speaker leakage, Bluetooth and AirPlay changes, and sleep timer expiry while locked.
 - [ ] Check VoiceOver, large Dynamic Type, Reduce Motion, light/dark appearance, native tab minimization, persistent mini player, search and queue presentation, responsiveness, storage failure, peak memory on a large embedded cover and sustained energy on a representative library.
+- [ ] With authorized tagged and untagged files, test ReplayGain Off, Track and Album, including positive requested gain, missing/malformed tags, mode persistence, transitions, system volume, remote commands and speaker, wired, Bluetooth and AirPlay routes. Confirm available attenuation, not full normalization; record actual device measurements/limitations and check original bytes.
 
 - [ ] In Library Storage, compare audio sizes for an authorized import, select multiple songs including the current song, confirm removal and reopen the app. Verify playlists, history, favorites, queue restoration and original files; check responsiveness on a representative large library and a failed/partial storage removal.
 
-There is no verified gapless, ReplayGain, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
+ReplayGain attenuation requires physical output verification. There is no verified gapless, full loudness normalization, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
 
 [Product](docs/PRODUCT.md) · [Architecture and engine decision](docs/DESIGN.md) · [Security](docs/SECURITY.md) · [Development instructions](AGENTS.md)

@@ -13,6 +13,7 @@ final class LibraryStore {
     var isImporting: Bool { importTask != nil }
     private(set) var isRefreshingAlbumTags = false
     private(set) var isRemovingTracks = false
+    private(set) var isRefreshingReplayGain = false
     var errorMessage: String?
 
     /// Playback checkpoints are stored in the library's container, beside its index.
@@ -116,6 +117,45 @@ final class LibraryStore {
     func storageUsage(for tracks: [Track]) async throws -> LibraryStorageUsage {
         guard let storage else { throw CatalogError.invalidIndex }
         return try await storage.usage(for: tracks)
+    }
+
+    func lyrics(for id: UUID) async -> LocalLyrics {
+        guard let storage, let track = tracks.first(where: { $0.id == id }) else { return .unavailable }
+        return await LocalLyrics.load(for: track, from: storage)
+    }
+
+    func importLyrics(_ source: URL, for id: UUID) async throws {
+        guard let storage else { throw CatalogError.invalidIndex }
+        let document = try await LocalLyrics.readSelection(source)
+        try Task.checkCancellation()
+        // Files may stay open while the queue changes or the selected song is deleted.
+        guard tracks.contains(where: { $0.id == id }) else { throw CatalogError.notFound }
+        try storage.saveLyrics(document, for: id)
+    }
+
+    func removeImportedLyrics(for id: UUID) throws {
+        guard let storage, tracks.contains(where: { $0.id == id }) else { throw CatalogError.notFound }
+        try storage.removeLyrics(for: id)
+    }
+
+    func refreshReplayGainTags() async {
+        guard !isRefreshingReplayGain, let storage else { return }
+        let missing = tracks.filter { $0.replayGain == nil }
+        guard !missing.isEmpty else { return }
+        isRefreshingReplayGain = true
+        defer { isRefreshingReplayGain = false }
+        do {
+            let updates = try await AudioImport.refreshReplayGainTags(for: missing, storage: storage)
+            try Task.checkCancellation()
+            if !updates.isEmpty { try commit { $0.applyReplayGainTags(updates) } }
+            if updates.count < missing.count {
+                errorMessage = "Some stored files could not be read. Their ReplayGain tags can be refreshed later."
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func removeTrack(_ trackID: UUID) {

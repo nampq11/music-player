@@ -17,6 +17,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public let contentHash: String?
     public let artworkAvailable: Bool?
     public internal(set) var albumTags: AlbumTags?
+    public internal(set) var replayGain: ReplayGainTags?
 
     public init(
         id: UUID = UUID(),
@@ -33,7 +34,8 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         bitDepth: Int? = nil,
         contentHash: String? = nil,
         artworkAvailable: Bool? = nil,
-        albumTags: AlbumTags? = nil
+        albumTags: AlbumTags? = nil,
+        replayGain: ReplayGainTags? = nil
     ) {
         self.id = id
         self.fileName = fileName
@@ -50,6 +52,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         self.contentHash = contentHash
         self.artworkAvailable = artworkAvailable
         self.albumTags = albumTags
+        self.replayGain = replayGain
     }
 
     // The first importer stored the raw Core Audio sample rate, including its zero/unknown sentinel.

@@ -101,6 +101,13 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         }
     }
 
+    /// Refresh only current, uninspected records; never restore a song deleted during the scan.
+    public mutating func applyReplayGainTags(_ updates: [UUID: ReplayGainTags]) {
+        for index in tracks.indices where tracks[index].replayGain == nil {
+            if let tags = updates[tracks[index].id] { tracks[index].replayGain = tags }
+        }
+    }
+
     public mutating func remove(_ trackID: UUID) throws {
         guard !removeTracks([trackID]).isEmpty else { throw CatalogError.notFound }
     }
