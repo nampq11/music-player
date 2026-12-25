@@ -43,6 +43,55 @@ Play Next inserts each batch immediately after the selected occurrence; a later 
 
 On a Linux host with Swift 6.4.4 in release mode, a synthetic 10,000-entry shuffled queue encoded to 1,340,176 bytes. The periodic position record was 115 bytes; five atomic updates left the full snapshot unchanged and restored the correct occurrence at 42 seconds. Compact encoding measured 3.99 microseconds median across 501 iterations, compared with 46.2 milliseconds for the old full-queue encode (five iterations). These are bookkeeping measurements, **not** iPhone audio measurements. Full structural commits still scale with queue size. A 10,000-track synthetic catalog encoded to about 2.34 MB in 59.8 milliseconds (median of five, before disk I/O); personal library mutations still commit this index synchronously. Profile large libraries on the target before promising smoothness or choosing incremental storage.
 
+### Reproducing the portable baseline
+
+The scale fixture is metadata only: ten tagged tracks per release, ten performers and a title query matching 10% of the library. The shuffled queue has one occurrence per track. CI exercises the same operations once with 100 tracks and checks their results, including that position saves leave the structural checkpoint byte-for-byte untouched. No benchmark code ships in the app and there is no wall-clock CI gate.
+
+On Linux with Swift 6.4.4, build once, then run each size in a fresh release test process:
+
+```sh
+scratch=$(mktemp -d)
+swift test --package-path Packages/PlayerCore --scratch-path "$scratch" -c release \
+  -Xswiftc -enable-testing --filter metadataScaleBaseline
+for round in 1 2 3; do
+  for n in 1000 10000; do
+    LC_ALL=C.UTF-8 TMPDIR=/tmp FERMATA_BENCHMARK_TRACKS=$n \
+      "$scratch/release/PlayerCoreTests-test-runner" --testing-library swift-testing --filter metadataScaleBaseline
+  done
+done
+```
+
+Measured core and benchmark revision: `ca4ab09f337c9777de41fc84c827ff49ab95ac50`. Debian 13.7, Linux 6.18.64 x86_64, virtual Intel Xeon Platinum 8573C (9 logical CPUs, shared host with variable load), Swift 6.4.4 optimized with testability, warm tmpfs. Each operation discards three warmups and times 25 iterations using a monotonic clock. The table reports **median of three run medians / largest of three nearest-rank p95s**, in milliseconds; fixture generation and correctness assertions are outside each timed operation.
+
+| Core operation | 1,000 tracks (ms) | 10,000 tracks (ms) |
+| --- | ---: | ---: |
+| Search predicate scan | 10.8 / 20.6 | 101.6 / 330.9 |
+| Release / track ordering | 6.6 / 13.4 | 106.7 / 253.7 |
+| Atomic catalog save | 29.0 / 41.0 | 300.8 / 847.4 |
+| Load + validate catalog | 80.1 / 709.7 | 938.2 / 2,842.6 |
+| Atomic shuffled queue save | 15.5 / 95.4 | 61.9 / 259.3 |
+| Atomic position save | 0.015 / 0.088 | 0.017 / 0.612 |
+| Read + restore queue | 11.0 / 27.8 | 89.2 / 148.9 |
+
+Whole-run medians for 1k and 10k respectively: 4.69/50.52 s user CPU, 0.26/0.72 s system CPU, 30.38/58.62 MiB peak RSS. These are child-process resource counters (Linux `wait4`), including the test runtime, fixture construction, warmups and checks, not per-operation allocations. To collect equivalent counters on Linux with GNU time installed, prefix the test runner with `/usr/bin/time -v`. Catalog files were 294,159/2,960,859 bytes; queue files 134,176/1,340,176 bytes; both position files were 115 bytes. The main-actor LibraryStore loads this full index during initialization and saves it on mutation. Trace those spans first during device launch and bulk import; this historical baseline alone does not establish a regression.
+
+This is local CPU and filesystem bookkeeping. Search measures the predicate scan, not sorting results, debounce, rendering or touch latency. Loading includes validation; tmpfs writes are not device flash writes or guarantees of flush durability. Use the observed p95 for each size/operation as an **investigation** threshold, not an automatic failure. Compare base and candidate back-to-back on the same host and data. If two of three candidate medians exceed the control's worst p95, profile the change; if both drift from the historical table, repeat on a quieter host. Do not turn these host-specific figures into an iPhone budget.
+
+### Physical measurement protocol
+
+Use the [functional device checklist](../README.md#verification-and-release-gate) on a disposable test library; never delete a personal library to establish a clean state. For an upgrade, record the existing library and playlist counts, install a locally signed build with the same bundle ID and verify they are retained. Record the exact commit, release configuration, built SDK, phone model and iOS build, route/accessory, negotiated rate, system volume, battery/thermal conditions, free space and fixture count/bytes/codec/rate/channels. Identify files by local test aliases; do not share recordings, paths or signing material. Use only owned or authorized audio; silent fixtures can exercise import, not listening or timing of audible output.
+
+| Scenario | Measure on the target |
+| --- | --- |
+| App launch and playback startup | Separate terminated-process launch from foregrounding a resident app. Time the tap to first usable library row. Separately, time first Play after launch with inactive session, then warm Play after pausing the same item. Measure to first **output**, not player-ready status. |
+| Seek | Seek to known audible landmarks near 10%, 50% and 90% of one file. Measure release of the scrubber to the correct output; record UI progress separately. Use a synchronized external action/output capture and state its resolution; if unavailable, mark output timing unmeasured. |
+| Track boundary (#10) | Use a fixed wired route and authorized, adjacent tracks with a non-silent boundary and a continuous reference. Test matched codec/rate/channels, then mixed codec and mixed sample rate separately. Align the same landmarks on either side of the join in the captured output, uninterrupted reference and decoded file pair. Player/route discontinuity is **captured separation minus decoded-pair separation** in ms (positive gap, negative overlap); report padding in the pair versus the reference separately. State capture rate/resolution. If padding is unknown, report end-to-end discontinuity only; below resolution does not mean zero. Only after a repeatable gap, compare preparing the next local item early against today's AVPlayer on the same pairs and route. Keep the current engine unless the difference exceeds measurement uncertainty without breaking occurrence identity, repeat/shuffle, interruptions or paused restore. A different route is a new result. |
+| Search and scroll | At 1k and 10k tracks, repeat the same query and swipe sequence. Time final keystroke to usable results on screen, and record dropped/late frames or longest visible stall for a fixed five-screen scroll. Identify artwork density, text size and measurement frame rate. |
+| Import and queue | For a fixed batch of 100 local Files items, separately run unique and duplicate batches; time selection confirmation to final counts, record bytes and files/s, errors, peak memory and UI stalls. Restore the same disposable starting catalog between trials. At each library size, reorder/select an occurrence, seek/pause, terminate and relaunch. Compare selected occurrence, order and position after paused restoration; time the user-visible actions separately from any measured storage writes. |
+| Gain and sustained playback (#11) | For a build that supports it, compare Off → Track → Album → Off on the same tagged files at fixed safe volume and route. Include absent/invalid tags and a high-peak file; log expected vs measured level change, clipping, transition/remote behavior and Off restoration. Use an output meter before making a level claim. For CPU/memory and energy, compare three 30-minute locked sessions per configuration against locked idle, matching battery/thermal state and power source. State profiler or meter and units. Keep unplugged and instrument-powered runs separate; battery percentage is a coarse observation, not watts. |
+
+Alternate base and candidate in the same setup. Retain raw trial values, failures and measurement resolution; for frequent interactions, aim for at least 20 trials and report median/p95 and sample count. Report longer or rare scenarios individually when there are too few trials for a useful tail. Record only actual results in the issue. Physical latency, continuity, output levels, scrolling and energy are **unmeasured**, not inferred from CI or this table.
+
 ## Audio engine decision
 
 | Candidate | Compatibility and maintenance | Target measurement |
