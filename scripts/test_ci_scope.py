@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from build_native_import import ROOT, build
 from ci_scope import changed_paths, classify, gate_failures
 from check_source import check_empty_preview, check_preview
 
@@ -40,6 +41,7 @@ class ScopeTests(unittest.TestCase):
             ("Package.resolved",): (True, True),
             (".github/workflows/ci.yml",): (True, True),
             ("scripts/ci_scope.py",): (True, True),
+            ("scripts/build_native_import.py",): (True, True),
             ("scripts/check_native_import.swift",): (True, True),
             ("scripts/check_source.py",): (True, True),
             ("README.md", "Sources/MusicPlayer/Core/PlaybackService.swift"): (True, True),
@@ -53,6 +55,36 @@ class ScopeTests(unittest.TestCase):
         for paths, expected in cases.items():
             with self.subTest(paths=paths):
                 self.assertEqual(classify(list(paths)), expected)
+
+    def test_swift_target_scopes(self):
+        for target, expected in (
+            ("Sources/MusicPlayer", (True, True)),
+            ("Packages/PlayerCore/Sources/PlayerCore", (True, True)),
+            ("Packages/PlayerCore/Tests/PlayerCoreTests", (True, False)),
+        ):
+            sources = list((ROOT / target).rglob("*.swift"))
+            self.assertTrue(sources, target)
+            for source in sources:
+                path = source.relative_to(ROOT).as_posix()
+                with self.subTest(path=path):
+                    self.assertEqual(classify([path]), expected)
+
+    def test_native_import_compiler_inputs(self):
+        with tempfile.TemporaryDirectory() as directory, patch("build_native_import.subprocess.run") as compiler:
+            build(Path(directory) / "native-import-check")
+
+        def sources(call):
+            return [Path(arg) for arg in call.args[0] if str(arg).endswith(".swift")]
+
+        core, smoke = compiler.call_args_list
+        expected = list(ROOT.glob("Packages/PlayerCore/Sources/PlayerCore/**/*.swift"))
+        self.assertTrue(expected)
+        self.assertCountEqual(sources(core), expected)
+        self.assertCountEqual(
+            [path.name for path in sources(smoke)],
+            ["AudioImport.swift", "BackupFiles.swift", "LocalLyrics.swift", "NowPlayingArtwork.swift",
+             "check_native_import.swift"],
+        )
 
     def test_merge_gate_fails_closed(self):
         # A selected skip includes a draft or a runner that never executes.

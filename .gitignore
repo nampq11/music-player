@@ -1,5 +1,6 @@
 .build/
 .swiftpm/
+scripts/__pycache__/
 .bsp/xtool.json
 .sourcekit-lsp/config.json
 xtool/

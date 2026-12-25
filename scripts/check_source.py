@@ -8,6 +8,8 @@ import re
 import struct
 import subprocess
 
+from build_native_import import IMPORT_SOURCES, player_core_sources
+
 ROOT = Path(__file__).resolve().parents[1]
 
 def source_versions() -> dict[str, str]:
@@ -210,6 +212,9 @@ def main() -> None:
 
     assert {path.name for path in (ROOT / "docs").glob("*.md")} == {"PRODUCT.md", "DESIGN.md", "SECURITY.md"}
     assert (ROOT / "Packages/PlayerCore/Package.swift").exists()
+    assert player_core_sources(), "No PlayerCore sources found for native import verification"
+    for path in IMPORT_SOURCES:
+        assert path.is_file(), f"Missing native import source: {path.relative_to(ROOT)}"
     print("Static project checks passed.")
 
 if __name__ == "__main__":
