@@ -15,7 +15,7 @@ struct NowPlayingView: View {
     private var accent: Color { colorScheme == .dark ? AppAccent.dark : AppAccent.light }
 
     private enum Detail: Hashable, Identifiable {
-        case queue, information, lyrics
+        case queue, information, lyrics, sleepTimer
         case album(AlbumKey)
         case artist(String)
         var id: Self { self }
@@ -58,7 +58,7 @@ struct NowPlayingView: View {
                             Button("Lyrics", systemImage: "quote.bubble") { detail = .lyrics }
                             Button("Audio Information", systemImage: "info.circle") { detail = .information }
                             PrivateListeningToggle()
-                            SleepTimerMenu()
+                            Button("Sleep Timer", systemImage: "moon") { detail = .sleepTimer }
                         } label: {
                             Image(systemName: "ellipsis")
                         }
@@ -75,6 +75,7 @@ struct NowPlayingView: View {
                     case .queue: PlaybackQueueView()
                     case .information: AudioInformationView()
                     case .lyrics: LyricsView()
+                    case .sleepTimer: SleepTimerView()
                     case .album(let key): SongCollection(kind: .album(key))
                     case .artist(let name): SongCollection(kind: .artist(name))
                     }
@@ -103,11 +104,20 @@ struct NowPlayingView: View {
                     SeekControl().id(playback.queue.currentEntryID)
                     transport
                     tools
-                    if playback.sleepDeadline != nil {
-                        SleepTimerMenu()
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                    if playback.sleepTimer != .off {
+                        Button {
+                            detail = .sleepTimer
+                        } label: {
+                            Label {
+                                SleepTimerStatus(timer: playback.sleepTimer)
+                            } icon: {
+                                Image(systemName: "moon.fill")
+                            }
                             .frame(minHeight: 44)
+                        }
+                        .accessibilityHint("Change or turn off the sleep timer")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.horizontal, 24)

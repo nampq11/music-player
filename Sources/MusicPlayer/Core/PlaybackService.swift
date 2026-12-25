@@ -12,7 +12,7 @@ final class PlaybackService {
     var playbackRequested: Bool { intent.isRequested }
     private(set) var position: Double = 0
     private(set) var activeOutput: ActiveAudioOutput?
-    private(set) var sleepDeadline: Date?
+    private(set) var sleepTimer = SleepTimer.off
     private(set) var playbackMode = PlaybackMode.load()
     private(set) var replayGainMode = ReplayGainMode.load()
     private(set) var shuffleMode = ShuffleMode.load()
@@ -49,6 +49,13 @@ final class PlaybackService {
     var currentTrack: Track? { queue.current }
     var duration: Double { currentTrack?.duration ?? 0 }
     var hasPlayableItem: Bool { player.currentItem != nil && player.currentItem?.status != .failed }
+
+    var sleepTimerTargetID: UUID? {
+        guard let id = queue.currentEntryID, playbackRequested || position < duration, hasPlayableItem else {
+            return nil
+        }
+        return id
+    }
 
     func attach(
         tracks: [Track], checkpointDirectory: URL, resolveURL: @escaping @MainActor (Track) -> URL?,
@@ -198,6 +205,12 @@ final class PlaybackService {
     }
 
     func play() {
+        // An explicit Play after suspension may start again once an overdue timer has been consumed.
+        stopForExpiredSleepTimer()
+        startCurrentPlayback()
+    }
+
+    private func startCurrentPlayback() {
         guard currentTrack != nil else { return }
         cancelAutoplaySelection()
         if !hasPlayableItem {
@@ -261,18 +274,24 @@ final class PlaybackService {
         if player.volume != volume { player.volume = volume }
     }
 
-    func setSleepTimer(minutes: Int?) {
+    func setSleepTimer(_ timer: SleepTimer) {
+        if case .endOfTrack(let entryID) = timer {
+            guard sleepTimerTargetID == entryID else { return }
+        }
         sleepTask?.cancel()
         sleepTask = nil
-        sleepDeadline = nil
-        guard let minutes, (1...1440).contains(minutes) else { return }
-        let seconds = minutes * 60
-        sleepDeadline = Date().addingTimeInterval(Double(seconds))
-        sleepTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-            guard !Task.isCancelled, let self else { return }
-            self.sleepDeadline = nil
-            self.pause()
+        sleepTimer = timer
+        switch timer {
+        case .countdown(let deadline):
+            sleepTask = Task { [weak self] in
+                do { try await ContinuousClock().sleep(until: deadline, tolerance: .zero) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.stopForExpiredSleepTimer()
+            }
+        case .endOfTrack(let entryID):
+            // The song may already have ended while its Autoplay suggestion is being ranked.
+            if autoplayTicket != nil { stopForExpiredSleepTimer(ending: entryID) }
+        case .off: break
         }
     }
 
@@ -301,6 +320,7 @@ final class PlaybackService {
     }
 
     private func loadCurrent(playing: Bool, at start: Double = 0) {
+        sleepTimer = sleepTimer.keepingPlayableEntry(queue.currentEntryID)
         cancelAutoplaySelection()
         endListeningParticipation()
         itemID = UUID()
@@ -322,6 +342,7 @@ final class PlaybackService {
             FileManager.default.fileExists(atPath: url.path)
         else {
             unavailableTrackIDs.insert(track.id)
+            sleepTimer = sleepTimer.keepingPlayableEntry(nil)
             errorMessage = "The audio file is missing. Remove the track and import it again."
             pause()
             return
@@ -346,6 +367,7 @@ final class PlaybackService {
     func playbackFailed(_ id: UUID) {
         guard itemID == id else { return }
         if let track = currentTrack { unavailableTrackIDs.insert(track.id) }
+        sleepTimer = sleepTimer.keepingPlayableEntry(nil)
         errorMessage = "The audio could not be played. Try another track or import the file again."
         pause()
     }
@@ -369,19 +391,27 @@ final class PlaybackService {
                         self.pause()
                         return
                     }
+                    // AVPlayer may deliver the end notification before an exact-end seek finishes.
+                    if target > 0, target >= self.duration,
+                        self.stopForExpiredSleepTimer(ending: self.queue.currentEntryID)
+                    {
+                        return
+                    }
                     self.applyIntentWhenReady()
                     self.transportChanged()
                 }
             }
             return
         }
-        guard playbackRequested else { return }
+        guard playbackRequested, !stopForExpiredSleepTimer() else { return }
         do {
             if activeOutput == nil {
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .default)
                 try session.setActive(true)
                 activeOutput = ActiveAudioOutput(session)
+                // Route activation can outlast the remaining countdown.
+                if stopForExpiredSleepTimer() { return }
             }
             player.play()
         } catch {
@@ -444,6 +474,8 @@ final class PlaybackService {
             }
         }
         if isPlaying {
+            // Use the already-running media observer as a second opportunity to honor a delayed deadline task.
+            if case .countdown = sleepTimer, stopForExpiredSleepTimer() { return }
             if player.timeControlStatus == .playing { sampleListening() } else { listeningMeter.breakContinuity() }
             if listeningMeter.eventID != nil, lastListeningSave.duration(to: .now) >= .seconds(60) {
                 persistListening()
@@ -452,16 +484,18 @@ final class PlaybackService {
         }
     }
 
-    private func isCurrentEnd(_ id: UUID) -> Bool {
-        guard itemID == id, playbackRequested, pendingSeek == nil, seekID == nil else { return false }
+    /// Every natural continuation checks the same item, timer and transport intent before touching the queue.
+    private func canContinueAfterEnd(_ id: UUID) -> Bool {
+        guard itemID == id, pendingSeek == nil, seekID == nil else { return false }
         // Ignore an end notification queued before a seek back into the same item.
         let end = player.currentItem?.duration.seconds ?? .nan
         let now = player.currentTime().seconds
-        return !(end.isFinite && now.isFinite && now + 0.5 < end)
+        if end.isFinite, now.isFinite, now + 0.5 < end { return false }
+        return !stopForExpiredSleepTimer(ending: queue.currentEntryID) && playbackRequested
     }
 
     func reachedEnd(_ id: UUID) {
-        guard isCurrentEnd(id), !stopForExpiredSleepTimer() else { return }
+        guard canContinueAfterEnd(id) else { return }
         endListeningParticipation()
         if autoplayEnabled, let current = currentTrack?.id {
             recentForAutoplay.removeAll { $0 == current }
@@ -489,7 +523,7 @@ final class PlaybackService {
         if suspended { checkpointQueueChange() }
         if !enabled, selectingAtEnd {
             cancelAutoplaySelection()
-            if isCurrentEnd(itemID) {
+            if canContinueAfterEnd(itemID) {
                 if queue.advanceAfterEnd() != nil {
                     checkpointQueueChange(loadPlaying: true)
                 } else {
@@ -510,10 +544,11 @@ final class PlaybackService {
         pause()
     }
 
-    private func stopForExpiredSleepTimer() -> Bool {
-        guard let sleepDeadline, sleepDeadline <= Date() else { return false }
-        setSleepTimer(minutes: nil)
-        pause()
+    @discardableResult
+    func stopForExpiredSleepTimer(ending entryID: UUID? = nil) -> Bool {
+        guard sleepTimer.shouldPause(ending: entryID) else { return false }
+        setSleepTimer(.off)
+        if entryID != nil { stopAtEnd() } else { pause() }
         return true
     }
 
@@ -538,7 +573,7 @@ final class PlaybackService {
             guard !Task.isCancelled, let self, self.autoplayTicket == ticket else { return }
             self.autoplayTicket = nil
             self.autoplayTask = nil
-            guard self.isCurrentEnd(endID), !self.stopForExpiredSleepTimer() else { return }
+            guard self.canContinueAfterEnd(endID) else { return }
             // A manual enqueue or repeat change while evaluating wins over every recommendation.
             if self.queue.advanceAfterEnd() != nil {
                 self.checkpointQueueChange(loadPlaying: true)
@@ -572,7 +607,9 @@ final class PlaybackService {
     }
 
     func interruptionEnded(shouldResume: Bool) {
-        if intent.interruptionEnded(shouldResume: shouldResume) { play() }
+        guard !stopForExpiredSleepTimer(), intent.interruptionEnded(shouldResume: shouldResume) else { return }
+        if duration > 0, position >= duration, stopForExpiredSleepTimer(ending: queue.currentEntryID) { return }
+        startCurrentPlayback()
     }
 
     func routeChanged(_ reason: UInt?) {
