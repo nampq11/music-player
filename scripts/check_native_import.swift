@@ -334,6 +334,32 @@ struct NativeImportCheck {
         try require(try package.resourceValues(forKeys: [.isPackageKey]).isPackage == true, "package fixture")
         try silentWAV(frames: 600).write(to: resources.appendingPathComponent("Inside.wav"))
 
+        let expectedNames = ["First.wav", "Invalid.mp3", "Renamed duplicate.wav", "Second.wav"]
+        func discoverySummary(_ selection: ImportSelection) -> String {
+            let names = selection.files.map(\.url.lastPathComponent).sorted()
+            return
+                "total=\(selection.total) candidates=\(names) unsupported=\(selection.unsupported) failed=\(selection.failed) limited=\(selection.limitReached)"
+        }
+        func correctDiscovery(_ selection: ImportSelection) -> Bool {
+            selection.total == 6 && selection.files.map(\.url.lastPathComponent).sorted() == expectedNames
+                && selection.unsupported == 1 && selection.failed == 1 && !selection.limitReached
+        }
+        var direct = ImportSelection()
+        direct.scan(folder)
+        try require(correctDiscovery(direct), "direct folder discovery: \(discoverySummary(direct))")
+        let coordinated = await AudioImport.discover([folder])
+        if !correctDiscovery(coordinated) {
+            throw Failure.mismatch(
+                "coordinated folder discovery: \(discoverySummary(coordinated)); \(coordinatorProbe(folder, metadataOnly: true))"
+            )
+        }
+        for source in coordinated.files {
+            do { try source.validateFile(at: source.url) } catch {
+                throw Failure.mismatch(
+                    "discovered fixture validation \(source.url.lastPathComponent): \(errorType(error))")
+            }
+        }
+
         let storage = try LibraryStorage(at: root.appendingPathComponent("Batch Library", isDirectory: true))
         var catalog = LibraryCatalog()
         func accept(_ track: Track) throws {
@@ -346,10 +372,14 @@ struct NativeImportCheck {
         await AudioImport.runBatch(
             [folder], storage: storage,
             accept: { try accept($0) }, update: { progress = $0 })
-        try require(
-            progress.total == 6 && progress.imported == 2 && progress.duplicates == 1
-                && progress.unsupported == 2 && progress.failed == 1 && progress.cancelled == 0,
-            "mixed folder and nested duplicate counts")
+        if progress.total != 6 || progress.imported != 2 || progress.duplicates != 1
+            || progress.unsupported != 2 || progress.failed != 1 || progress.cancelled != 0
+        {
+            let outcomes = try await probeBatchSources(coordinated.files, root: root)
+            throw Failure.mismatch(
+                "mixed folder and nested duplicate counts: total=\(progress.total ?? -1) imported=\(progress.imported) duplicates=\(progress.duplicates) unsupported=\(progress.unsupported) failed=\(progress.failed) cancelled=\(progress.cancelled); fixtures: \(outcomes)"
+            )
+        }
         try require(try storage.load() == catalog && catalog.tracks.count == 2, "batch index persisted")
         try require(try manager.contentsOfDirectory(atPath: storage.music.path).count == 2, "batch copy cleanup")
         for track in catalog.tracks {
@@ -428,6 +458,61 @@ struct NativeImportCheck {
         try require(try Data(contentsOf: nested) == nestedBytes, "nested source unchanged")
         try require(try Data(contentsOf: alias) == firstBytes, "duplicate source unchanged")
         print("Passed nested batch counts, cancellation before commit, failed catalog write and source preservation.")
+    }
+
+    // Failure-only diagnostics for the disposable native fixture. Keep paths, tag values and
+    // localized provider error messages out of logs; the enum/domain/code and URL equality are sufficient.
+    private static func errorType(_ error: any Error) -> String {
+        if let failure = error as? AudioImport.Failure { return "AudioImport.\(failure)" }
+        if let catalog = error as? CatalogError { return "Catalog.\(catalog)" }
+        let failure = error as NSError
+        return "\(failure.domain):\(failure.code)"
+    }
+
+    private static func coordinatorProbe(_ url: URL, metadataOnly: Bool, source: ImportSource? = nil) -> String {
+        var coordinatorError: NSError?
+        var outcome = "callback absent"
+        NSFileCoordinator().coordinate(
+            readingItemAt: url, options: metadataOnly ? .immediatelyAvailableMetadataOnly : [], error: &coordinatorError
+        ) { readable in
+            outcome =
+                "callback samePath=\(readable.path == url.path) sameStandardizedPath=\(readable.standardizedFileURL.path == url.standardizedFileURL.path) sameResolvedPath=\(readable.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path)"
+            if let source {
+                do {
+                    try source.validateFile(at: readable)
+                    outcome += " containment=valid"
+                } catch {
+                    outcome += " containment=\(errorType(error))"
+                }
+            }
+        }
+        if let coordinatorError { outcome += " coordinatorError=\(errorType(coordinatorError))" }
+        return outcome
+    }
+
+    @MainActor
+    private static func probeBatchSources(_ sources: [ImportSource], root: URL) async throws -> String {
+        let storage = try LibraryStorage(at: root.appendingPathComponent("Import Diagnostics", isDirectory: true))
+        var catalog = LibraryCatalog()
+        var outcomes: [String] = []
+        for source in sources {
+            let name = source.url.lastPathComponent
+            do {
+                let track = try await AudioImport.prepare(source, storage: storage)
+                do {
+                    try catalog.insert(track)
+                    outcomes.append("\(name)=prepared")
+                } catch {
+                    outcomes.append("\(name)=\(errorType(error))")
+                }
+                try storage.discard(track)
+            } catch {
+                outcomes.append(
+                    "\(name)=\(errorType(error)) [\(coordinatorProbe(source.url, metadataOnly: false, source: source))]"
+                )
+            }
+        }
+        return outcomes.joined(separator: "; ")
     }
 
     /// ID3v2.3 tags followed by eight MPEG-1 Layer III frames with no coded audio samples.

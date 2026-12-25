@@ -39,11 +39,16 @@ public struct ImportSource: Sendable {
         else { throw CatalogError.invalidIndex }
         var fresh = url
         fresh.removeAllCachedResourceValues()
-        let values = try fresh.resourceValues(forKeys: [
-            .isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .isPackageKey,
-        ])
+        let values = try fresh.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
         guard values.isSymbolicLink == false else { throw CatalogError.invalidIndex }
         return values
+    }
+
+    /// Package metadata describes directories; requesting it for every regular audio file is unnecessary.
+    fileprivate static func isPackage(_ directory: URL) throws -> Bool {
+        var fresh = directory
+        fresh.removeAllCachedResourceValues()
+        return try fresh.resourceValues(forKeys: [.isPackageKey]).isPackage == true
     }
 }
 
@@ -68,7 +73,7 @@ public struct ImportSelection: Sendable {
         guard visitSelection() else { return }
         do {
             let kind = try ImportSource.attributes(selection)
-            if kind.isDirectory == true && kind.isPackage != true {
+            if kind.isDirectory == true, try !ImportSource.isPackage(selection) {
                 scanFolder(selection)
             } else {
                 addFile(ImportSource(selection), kind: kind)
@@ -127,13 +132,17 @@ public struct ImportSelection: Sendable {
             inspected += 1
             do {
                 let kind = try ImportSource.attributes(child)
-                if kind.isDirectory == true && kind.isPackage != true { continue }
-                children.skipDescendants()
-                if kind.isPackage != true {
+                if kind.isDirectory == true {
+                    // Foundation defines skipDescendants for subdirectories, not ordinary file entries.
+                    if try ImportSource.isPackage(child) { children.skipDescendants() }
+                } else {
                     addFile(ImportSource(child, folder: folder), kind: kind)
                 }
             } catch {
-                children.skipDescendants()
+                // The enumerator never follows symbolic links. Prune a rejected potential directory,
+                // without asking the enumerator to skip descendants of a known leaf.
+                let kind = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if kind?.isSymbolicLink != true && kind?.isDirectory != false { children.skipDescendants() }
                 failed += 1
             }
         }
