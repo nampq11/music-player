@@ -13,6 +13,8 @@ struct NowPlayingView: View {
 
     private enum Detail: Hashable, Identifiable {
         case queue, information, lyrics
+        case album(AlbumKey)
+        case artist(String)
         var id: Self { self }
     }
 
@@ -48,6 +50,8 @@ struct NowPlayingView: View {
                             ) {
                                 library.toggleFavorite(track.id)
                             }
+                            Button("Go to Album", systemImage: "square.stack") { detail = .album(AlbumKey(track)) }
+                            Button("Go to Artist", systemImage: "person") { detail = .artist(track.artist) }
                             Button("Lyrics", systemImage: "quote.bubble") { detail = .lyrics }
                             Button("Audio Information", systemImage: "info.circle") { detail = .information }
                             SleepTimerMenu()
@@ -67,6 +71,8 @@ struct NowPlayingView: View {
                     case .queue: PlaybackQueueView()
                     case .information: AudioInformationView()
                     case .lyrics: LyricsView()
+                    case .album(let key): SongCollection(kind: .album(key))
+                    case .artist(let name): SongCollection(kind: .artist(name))
                     }
                 }
                 .toolbar {

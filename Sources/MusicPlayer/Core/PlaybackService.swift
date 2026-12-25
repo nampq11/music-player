@@ -15,12 +15,17 @@ final class PlaybackService {
     private(set) var sleepDeadline: Date?
     private(set) var playbackMode = PlaybackMode.load()
     private(set) var replayGainMode = ReplayGainMode.load()
+    private(set) var shuffleMode = ShuffleMode.load()
     var errorMessage: String?
 
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private let bindings = PlaybackBindings()
     @ObservationIgnored private var resolveURL: (@MainActor (Track) -> URL?)?
     @ObservationIgnored private var onFirstPlay: (@MainActor (UUID) -> Void)?
+    @ObservationIgnored private var readShufflePolicy: @MainActor (ShuffleMode) -> ShufflePolicy = {
+        ShufflePolicy(mode: $0)
+    }
+    @ObservationIgnored private var unavailableTrackIDs: Set<UUID> = []
     @ObservationIgnored private var checkpointStore: PlaybackCheckpointStore?
     @ObservationIgnored private var savedGeneration: UUID?
     @ObservationIgnored private var queueDirty = false
@@ -39,11 +44,14 @@ final class PlaybackService {
 
     func attach(
         tracks: [Track], checkpointDirectory: URL, resolveURL: @escaping @MainActor (Track) -> URL?,
-        artworkURL: @escaping @MainActor (Track) -> URL?, onFirstPlay: @escaping @MainActor (UUID) -> Void
+        artworkURL: @escaping @MainActor (Track) -> URL?,
+        shufflePolicy: @escaping @MainActor (ShuffleMode) -> ShufflePolicy,
+        onFirstPlay: @escaping @MainActor (UUID) -> Void
     ) {
         guard self.resolveURL == nil else { return }
         self.resolveURL = resolveURL
         self.onFirstPlay = onFirstPlay
+        readShufflePolicy = shufflePolicy
         bindings.connect(self, player: player, artworkURL: artworkURL)
 
         do {
@@ -62,13 +70,20 @@ final class PlaybackService {
     }
 
     func playCollection(_ tracks: [Track], shuffled: Bool) {
-        guard queue.startCollection(tracks, shuffled: shuffled) != nil else { return }
+        let policy = policyForNewOrder(shuffled)
+        guard queue.startCollection(tracks, shuffled: shuffled, policy: policy) != nil else {
+            if shuffled, !tracks.isEmpty {
+                errorMessage = "No songs are eligible for this shuffle. You can still choose a song to play."
+            }
+            return
+        }
         checkpointQueueChange(loadPlaying: true)
     }
 
     func select(_ track: Track, from tracks: [Track]) {
         guard tracks.contains(where: { $0.id == track.id }) else { return }
-        queue.replace(with: tracks, startingAt: track.id)
+        let policy = policyForNewOrder(queue.isShuffled)
+        queue.replace(with: tracks, startingAt: track.id, policy: policy)
         checkpointQueueChange(loadPlaying: true)
     }
 
@@ -93,6 +108,14 @@ final class PlaybackService {
         checkpointQueueChange(loadPlaying: old != queue.currentEntryID ? playbackRequested : nil)
     }
 
+    func clearQueue(confirmed: PlaybackQueue) {
+        guard queue.clearKeepingCurrent(ifMatching: confirmed) else {
+            errorMessage = "The queue changed. Review it again before clearing."
+            return
+        }
+        if confirmed.entries.count > 1 { checkpointQueueChange() }
+    }
+
     func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int) {
         let previous = queue.entries
         queue.move(fromOffsets: offsets, toOffset: destination)
@@ -101,8 +124,21 @@ final class PlaybackService {
     }
 
     func toggleShuffle() {
-        queue.toggleShuffle()
+        let policy = policyForNewOrder(!queue.isShuffled)
+        queue.toggleShuffle(policy: policy)
         checkpointQueueChange()
+    }
+
+    private func policyForNewOrder(_ shuffling: Bool) -> ShufflePolicy {
+        guard shuffling else { return .standard }
+        var policy = readShufflePolicy(shuffleMode)
+        policy.excludedTrackIDs.formUnion(unavailableTrackIDs)
+        return policy
+    }
+
+    func setShuffleMode(_ mode: ShuffleMode) {
+        shuffleMode = mode
+        mode.save()
     }
 
     func cycleRepeatMode() {
@@ -111,6 +147,9 @@ final class PlaybackService {
     }
 
     func reconcile(with tracks: [Track]) {
+        if !unavailableTrackIDs.isEmpty {
+            unavailableTrackIDs.formIntersection(tracks.lazy.map(\.id))
+        }
         let previousSelection = queue.currentEntryID
         let previousCount = queue.entries.count
         queue.reconcile(with: tracks)
@@ -251,6 +290,7 @@ final class PlaybackService {
         guard let url = resolveURL?(track), url.isFileURL,
             FileManager.default.fileExists(atPath: url.path)
         else {
+            unavailableTrackIDs.insert(track.id)
             errorMessage = "The audio file is missing. Remove the track and import it again."
             pause()
             return
@@ -267,12 +307,14 @@ final class PlaybackService {
         if item.status == .failed {
             playbackFailed(id)
         } else if item.status == .readyToPlay {
+            if let track = currentTrack { unavailableTrackIDs.remove(track.id) }
             applyIntentWhenReady()
         }
     }
 
     func playbackFailed(_ id: UUID) {
         guard itemID == id else { return }
+        if let track = currentTrack { unavailableTrackIDs.insert(track.id) }
         errorMessage = "The audio could not be played. Try another track or import the file again."
         pause()
     }

@@ -46,6 +46,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public internal(set) var playlists: [Playlist] = []
     public internal(set) var folders: [PlaylistFolder] = []
     public private(set) var favoriteIDs: Set<UUID> = []
+    public private(set) var hiddenTrackIDs: Set<UUID> = []
     public private(set) var history: [PlayEvent] = []
     public private(set) var pins: [LibraryPin] = []
     public var songOrder: SongOrder?
@@ -55,7 +56,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders
+        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders, hiddenTrackIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,6 +72,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
                 folders = try fields.decode([PlaylistFolder].self, forKey: .folders)
             }
             favoriteIDs = try fields.decode(Set<UUID>.self, forKey: .favoriteIDs)
+            hiddenTrackIDs = try fields.decodeIfPresent(Set<UUID>.self, forKey: .hiddenTrackIDs) ?? []
             history = try fields.decode([PlayEvent].self, forKey: .history)
             songOrder = try fields.decodeIfPresent(SongOrder.self, forKey: .songOrder)
             pins = try fields.decodeIfPresent([LibraryPin].self, forKey: .pins) ?? []
@@ -80,7 +82,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         let ids = Set(tracks.map(\.id))
         guard ids.count == tracks.count, tracks.allSatisfy(Self.validTrack),
             Set(tracks.map { $0.fileName.lowercased() }).count == tracks.count,
-            favoriteIDs.isSubset(of: ids),
+            favoriteIDs.isSubset(of: ids), hiddenTrackIDs.isSubset(of: ids),
             Set(playlists.map(\.id)).count == playlists.count,
             playlists.allSatisfy({ playlist in
                 Self.isValidName(playlist.name) && playlist.hasValidMembership(in: ids)
@@ -147,6 +149,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         let removedIDs = Set(removed.map(\.id))
         tracks.removeAll { removedIDs.contains($0.id) }
         favoriteIDs.subtract(removedIDs)
+        hiddenTrackIDs.subtract(removedIDs)
         history.removeAll { removedIDs.contains($0.trackID) }
         for index in playlists.indices { playlists[index].trackIDs.removeAll { removedIDs.contains($0) } }
         reconcilePins(removed: removed)
@@ -158,6 +161,12 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         if !favoriteIDs.insert(trackID).inserted { favoriteIDs.remove(trackID) }
     }
 
+    /// This preference affects generated choices, never manual playback, queue membership or Favorites.
+    public mutating func setHidden(_ hidden: Bool, trackID: UUID) throws {
+        guard tracks.contains(where: { $0.id == trackID }) else { throw CatalogError.notFound }
+        if hidden { hiddenTrackIDs.insert(trackID) } else { hiddenTrackIDs.remove(trackID) }
+    }
+
     public mutating func recordPlay(_ trackID: UUID, on date: Date = Date()) {
         guard tracks.contains(where: { $0.id == trackID }), date.timeIntervalSinceReferenceDate.isFinite else { return }
         history.insert(PlayEvent(id: UUID(), trackID: trackID, date: date), at: 0)
@@ -166,10 +175,11 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     public mutating func clearHistory() { history.removeAll() }
 
-    public mutating func createPlaylist(named name: String, in folderID: UUID? = nil) throws {
+    public mutating func createPlaylist(named name: String, in folderID: UUID? = nil, adding trackIDs: [UUID] = []) throws {
         try requireFolder(folderID)
         let name = try acceptedName(name, excluding: nil)
-        playlists.append(Playlist(id: UUID(), name: name, trackIDs: [], folderID: folderID))
+        let members = try additions(trackIDs, excluding: [])
+        playlists.append(Playlist(id: UUID(), name: name, trackIDs: members, folderID: folderID))
     }
 
     public mutating func renamePlaylist(_ id: UUID, to name: String) throws {
@@ -184,9 +194,26 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     public mutating func addTrack(_ trackID: UUID, to playlistID: UUID) throws {
-        guard tracks.contains(where: { $0.id == trackID }) else { throw CatalogError.notFound }
-        let i = try playlistIndex(playlistID)
-        if !playlists[i].trackIDs.contains(trackID) { playlists[i].trackIDs.append(trackID) }
+        try addTracks([trackID], to: playlistID)
+    }
+
+    public mutating func addTracks(_ trackIDs: [UUID], to playlistID: UUID) throws {
+        let index = try playlistIndex(playlistID)
+        let newMembers = try additions(trackIDs, excluding: playlists[index].trackIDs)
+        playlists[index].trackIDs.append(contentsOf: newMembers)
+    }
+
+    /// Check the whole selection before mutating. A stale selection must not partially change a playlist.
+    private func additions(_ selection: [UUID], excluding members: [UUID]) throws -> [UUID] {
+        guard !selection.isEmpty else { return [] }
+        if selection.count == 1, let id = selection.first {
+            guard tracks.contains(where: { $0.id == id }) else { throw CatalogError.notFound }
+            return members.contains(id) ? [] : [id]
+        }
+        let available = Set(tracks.lazy.map(\.id))
+        guard selection.allSatisfy(available.contains) else { throw CatalogError.notFound }
+        var seen = Set(members)
+        return selection.filter { seen.insert($0).inserted }
     }
 
     public mutating func removeTrack(_ trackID: UUID, from playlistID: UUID) throws {

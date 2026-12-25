@@ -23,6 +23,7 @@ final class LibraryStore {
     var folders: [PlaylistFolder] { catalog.folders }
     var pins: [LibraryPin] { catalog.pins }
     var favoriteIDs: Set<UUID> { catalog.favoriteIDs }
+    var hiddenTrackIDs: Set<UUID> { catalog.hiddenTrackIDs }
     var history: [PlayEvent] { catalog.history }
     var recentlyPlayed: [Track] { catalog.recentlyPlayed }
 
@@ -222,6 +223,7 @@ final class LibraryStore {
         edit { $0.reorderFolders(in: parent, fromOffsets: offsets, toOffset: destination) }
     }
 
+    func setHidden(_ hidden: Bool, trackID: UUID) { edit { try $0.setHidden(hidden, trackID: trackID) } }
     func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }
     @discardableResult
     func createPlaylist(named name: String, in folderID: UUID? = nil) -> UUID? {
@@ -233,11 +235,18 @@ final class LibraryStore {
             return nil
         }
     }
+    func createPlaylist(named name: String, adding trackIDs: [UUID]) throws {
+        try commit { try $0.createPlaylist(named: name, adding: trackIDs) }
+    }
     func renamePlaylist(_ id: UUID, to name: String) { edit { try $0.renamePlaylist(id, to: name) } }
     func deletePlaylist(_ id: UUID) { edit { try $0.deletePlaylist(id) } }
     func addTrack(_ trackID: UUID, to playlistID: UUID) { edit { try $0.addTrack(trackID, to: playlistID) } }
+    func addTracks(_ trackIDs: [UUID], to playlistID: UUID) throws {
+        try commit { try $0.addTracks(trackIDs, to: playlistID) }
+    }
     func removeTrack(_ trackID: UUID, from playlistID: UUID) { edit { try $0.removeTrack(trackID, from: playlistID) } }
-    func moveTracks(in id: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int) {
+    func moveTracks(in id: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int, expected: [UUID]) {
+        guard catalog.playlists.first(where: { $0.id == id })?.trackIDs == expected else { return }
         edit { try $0.moveTracks(in: id, fromOffsets: offsets, toOffset: destination) }
     }
     func recordPlay(_ trackID: UUID) { edit { $0.recordPlay(trackID) } }

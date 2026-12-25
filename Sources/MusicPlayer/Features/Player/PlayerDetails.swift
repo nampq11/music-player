@@ -6,6 +6,7 @@ struct PlaybackQueueView: View {
     @Environment(PlaybackService.self) private var playback
     @State private var editMode = EditMode.inactive
     @State private var showingEarlier = false
+    @State private var queueToClear: PlaybackQueue?
 
     var body: some View {
         let entries = playback.queue.entries
@@ -48,9 +49,8 @@ struct PlaybackQueueView: View {
                         } header: {
                             editHeader("Up Next")
                         } footer: {
-                            if !upcoming.isEmpty {
-                                Text(upcoming.count == 1 ? "1 song remaining" : "\(upcoming.count) songs remaining")
-                            }
+                            QueueTimeRemaining(
+                                upcomingCount: upcoming.count, upcomingDuration: playback.queue.upcomingDuration)
                         }
                     }
                 }
@@ -63,6 +63,31 @@ struct PlaybackQueueView: View {
             }
         }
         .navigationTitle("Queue")
+        .toolbar {
+            if playback.queue.currentEntryID != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Clear Queue…", systemImage: "clear", role: .destructive) {
+                            queueToClear = playback.queue
+                        }
+                    } label: {
+                        Label("Queue options", systemImage: "ellipsis")
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "Clear the queue?",
+            isPresented: Binding(get: { queueToClear != nil }, set: { if !$0 { queueToClear = nil } }),
+            titleVisibility: .visible, presenting: queueToClear
+        ) { confirmed in
+            Button("Clear Queue", role: .destructive) { playback.clearQueue(confirmed: confirmed) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(
+                "Earlier and upcoming songs will be removed. The current song keeps its position and play or pause state. Your library and playlists are not changed."
+            )
+        }
     }
 
     private var emptyTailMessage: LocalizedStringKey {
@@ -123,6 +148,24 @@ struct PlaybackQueueView: View {
             } label: {
                 Label("Remove", systemImage: "minus.circle")
             }
+        }
+    }
+}
+
+/// Only this footer observes playhead ticks; the upcoming duration is calculated when the queue view changes.
+private struct QueueTimeRemaining: View {
+    let upcomingCount: Int
+    let upcomingDuration: TimeInterval
+    @Environment(PlaybackService.self) private var playback
+
+    var body: some View {
+        let currentRemainder = max(0, playback.duration - playback.position)
+        if playback.queue.repeatMode == .one {
+            Text("\(timeString(currentRemainder)) left in this song · Repeat One")
+        } else {
+            Text(
+                "\(songCountLabel(upcomingCount)) up next · \(timeString(currentRemainder + upcomingDuration)) left this pass"
+            )
         }
     }
 }
@@ -295,10 +338,25 @@ struct SettingsView: View {
 
     var body: some View {
         List {
-            Section("Playback") {
+            Section {
+                Picker(
+                    "Shuffle style",
+                    selection: Binding(get: { playback.shuffleMode }, set: { playback.setShuffleMode($0) })
+                ) {
+                    Text("Standard").tag(ShuffleMode.standard)
+                    Text("Fresh").tag(ShuffleMode.fresh)
+                }
                 SleepTimerMenu()
                 NavigationLink("Playback Queue") { PlaybackQueueView() }
                 NavigationLink("Audio Information") { AudioInformationView() }
+            } header: {
+                Text("Playback")
+            } footer: {
+                if playback.shuffleMode == .fresh {
+                    Text(
+                        "Your next shuffle favors songs outside your last \(ShufflePolicy.historyWindow) recorded plays."
+                    )
+                }
             }
             Section {
                 Picker(
@@ -346,6 +404,7 @@ struct SettingsView: View {
                 LabeledContent("Playlists", value: String(library.playlists.count))
                 NavigationLink("Library Display") { LibraryDisplaySettingsView() }
                 NavigationLink("Library Storage") { LibraryStorageView() }
+                NavigationLink("Skipped Songs") { SkippedSongsView() }
                 if library.isRefreshingAlbumTags {
                     ProgressView("Refreshing album details…")
                 } else if library.tracks.contains(where: { $0.albumTags == nil || $0.descriptiveTags == nil }) {

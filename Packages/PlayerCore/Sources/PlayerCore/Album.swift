@@ -86,7 +86,7 @@ public struct AlbumKey: Hashable, Sendable {
             .flatMap { $0.value.sorted(by: trackOrder) }
     }
 
-    private static func ordered(_ lhs: Self, _ rhs: Self) -> Bool {
+    static func ordered(_ lhs: Self, _ rhs: Self) -> Bool {
         lhs.name == rhs.name ? precedes(lhs.artist, rhs.artist) : precedes(lhs.name, rhs.name)
     }
 
@@ -95,7 +95,7 @@ public struct AlbumKey: Hashable, Sendable {
         return order == .orderedSame ? lhs < rhs : order == .orderedAscending
     }
 
-    private static func trackOrder(_ lhs: Track, _ rhs: Track) -> Bool {
+    static func trackOrder(_ lhs: Track, _ rhs: Track) -> Bool {
         let a = lhs.albumTags
         let b = rhs.albumTags
         let leftDisc = a?.disc ?? 1

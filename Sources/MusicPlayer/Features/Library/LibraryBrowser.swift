@@ -30,7 +30,7 @@ struct LibraryBrowser: View {
     @State private var selectedSection: LibrarySection?
     @State private var destination: Destination?
 
-    private enum Destination: Hashable { case customize, settings, pins }
+    private enum Destination: Hashable { case customize, settings, pins, selectSongs }
 
     private var section: LibrarySection { selectedSection ?? display.defaultSection }
 
@@ -78,6 +78,9 @@ struct LibraryBrowser: View {
                         }
                         Divider()
                     }
+                    if !library.tracks.isEmpty {
+                        Button("Select Songs…", systemImage: "checklist") { destination = .selectSongs }
+                    }
                     Button("Manage Pins", systemImage: "pin") { destination = .pins }
                     Button("Customize Library", systemImage: "slider.horizontal.3") { destination = .customize }
                     Button("Settings", systemImage: "gearshape") { destination = .settings }
@@ -97,6 +100,7 @@ struct LibraryBrowser: View {
             case .customize: LibraryDisplaySettingsView()
             case .settings: SettingsView()
             case .pins: ManagePinsView()
+            case .selectSongs: SelectSongsForPlaylist(tracks: tracksInSection)
             }
         }
     }
@@ -227,6 +231,10 @@ func songCountLabel(_ count: Int) -> String {
     count == 1 ? "1 song" : "\(count.formatted()) songs"
 }
 
+func collectionSummary(_ tracks: [Track]) -> String {
+    "\(songCountLabel(tracks.count)) · \(timeString(tracks.reduce(0) { $0 + $1.duration }))"
+}
+
 enum CollectionKind {
     case album(AlbumKey)
     case artist(String)
@@ -257,6 +265,8 @@ struct SongCollection: View {
     @Environment(\.libraryDisplay) private var display
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    @State private var selectingSongs = false
+
     var body: some View {
         let tracks = tracksInCollection
         Group {
@@ -281,24 +291,40 @@ struct SongCollection: View {
                         SongRows(tracks: scopes.results)
                     }
                     .listStyle(.plain)
+                    .toolbar {
+                        if let target = pinTarget(for: tracks) {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                collectionActions(target: target, tracks: tracks, scoped: scopes.results,
+                                                  filtered: query.isFiltered)
+                            }
+                        }
+                    }
                 }
             }
         }
         .navigationTitle(kind.title)
+        .navigationDestination(isPresented: $selectingSongs) { SelectSongsForPlaylist(tracks: tracks) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let target = pinTarget(for: tracks) {
+            if tracks.isEmpty, let target = pinTarget(for: tracks) {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if case .album = kind, !tracks.isEmpty {
-                            QueueActions { tracks }
-                        }
-                        PinAction(target: target)
-                    } label: {
-                        Label("Collection actions", systemImage: "ellipsis")
-                    }
+                    collectionActions(target: target, tracks: [], scoped: [], filtered: false)
                 }
             }
+        }
+    }
+
+    private func collectionActions(target: LibraryPinTarget, tracks: [Track], scoped: [Track], filtered: Bool) -> some View {
+        Menu {
+            if case .album = kind, !scoped.isEmpty {
+                QueueActions(scope: filtered ? "Results" : nil) { scoped }
+            }
+            if !tracks.isEmpty {
+                Button("Select Songs…", systemImage: "checklist") { selectingSongs = true }
+            }
+            PinAction(target: target)
+        } label: {
+            Label("Collection actions", systemImage: "ellipsis")
         }
     }
 
@@ -316,7 +342,6 @@ struct SongCollection: View {
     }
 
     private func overview(for tracks: [Track]) -> some View {
-        let count = songCountLabel(tracks.count)
         let layout =
             typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
@@ -338,7 +363,7 @@ struct SongCollection: View {
                 if let albumArtist {
                     Text(albumArtist).font(.subheadline).foregroundStyle(.secondary)
                 }
-                Text(count).font(.subheadline).foregroundStyle(.secondary)
+                Text(collectionSummary(tracks)).font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

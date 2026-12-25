@@ -1062,3 +1062,63 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     }
     #expect(throws: BackupError.tooLarge) { try read(2, folders: Array(repeating: folder, count: 10_001)) }
 }
+
+@Test func skippingAutomaticPlayIsReversibleAndIndependentOfManualLibraryOrganization() throws {
+    var catalog = LibraryCatalog()
+    let a = fixture("A")
+    let b = fixture("B")
+    for track in [a, b] { try catalog.insert(track) }
+    try catalog.toggleFavorite(a.id)
+    try catalog.createPlaylist(named: "Both", adding: [a.id, b.id])
+    try catalog.setHidden(true, trackID: a.id)
+    try catalog.setHidden(true, trackID: a.id)
+    #expect(catalog.hiddenTrackIDs == [a.id] && catalog.favoriteIDs == [a.id])
+    #expect(catalog.tracks == [a, b] && catalog.playlists[0].trackIDs == [a.id, b.id])
+    var queue = PlaybackQueue()
+    #expect(queue.replace(with: catalog.tracks, startingAt: a.id) == a)
+    let selected = queue.currentEntryID
+    let entries = queue.entries
+    let persisted = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(catalog))
+    #expect(persisted.hiddenTrackIDs == [a.id])
+    catalog.restoreOrganization(playlists: [], favorites: [], order: .album)
+    #expect(catalog.hiddenTrackIDs == [a.id])
+    try catalog.setHidden(false, trackID: a.id)
+    #expect(catalog.hiddenTrackIDs.isEmpty && queue.entries == entries && queue.currentEntryID == selected)
+    try catalog.setHidden(true, trackID: b.id)
+    try catalog.remove(b.id)
+    #expect(catalog.hiddenTrackIDs.isEmpty)
+    #expect(throws: CatalogError.notFound) { try catalog.setHidden(true, trackID: b.id) }
+}
+
+@Test func skipPreferencesMigrateAndRejectMissingTrackReferences() throws {
+    let track = fixture()
+    let legacy = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode([track]))
+    #expect(legacy.hiddenTrackIDs.isEmpty)
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+    json.removeValue(forKey: "hiddenTrackIDs")
+    let oldVersionOne = try JSONSerialization.data(withJSONObject: json)
+    #expect(try JSONDecoder().decode(LibraryCatalog.self, from: oldVersionOne).hiddenTrackIDs.isEmpty)
+    json["hiddenTrackIDs"] = [UUID().uuidString]
+    let invalid = try JSONSerialization.data(withJSONObject: json)
+    #expect(throws: CatalogError.invalidIndex) { try JSONDecoder().decode(LibraryCatalog.self, from: invalid) }
+}
+
+@Test func batchPlaylistAdditionUsesSourceOrderAndIsAtomicForStaleSelections() throws {
+    var catalog = LibraryCatalog()
+    let a = fixture("A")
+    let b = fixture("B")
+    let c = fixture("C")
+    for song in [a, b, c] { try catalog.insert(song) }
+    try catalog.createPlaylist(named: "Manual", adding: [b.id, b.id])
+    let id = try #require(catalog.playlists.first?.id)
+    try catalog.addTracks([c.id, b.id, a.id, c.id], to: id)
+    #expect(catalog.playlists[0].trackIDs == [b.id, c.id, a.id])
+    try catalog.createPlaylist(named: "Empty")
+    let empty = try #require(catalog.playlists.last?.id)
+    let before = catalog
+    #expect(throws: CatalogError.notFound) { try catalog.addTracks([b.id, UUID()], to: empty) }
+    #expect(throws: CatalogError.notFound) { try catalog.addTracks([b.id], to: UUID()) }
+    #expect(throws: CatalogError.notFound) { try catalog.createPlaylist(named: "Not created", adding: [b.id, UUID()]) }
+    #expect(throws: CatalogError.duplicateName) { try catalog.createPlaylist(named: "MANUAL", adding: [a.id]) }
+    #expect(catalog == before)
+}

@@ -41,12 +41,7 @@ public struct DescriptiveTags: Codable, Equatable, Sendable {
             let year = Int(text.prefix(4)), (1000...9999).contains(year)
         else { return nil }
         if bytes.count == 4 { return year }
-        if bytes.count > 10 {
-            let formatter = ISO8601DateFormatter()
-            if text.contains(".") { formatter.formatOptions.insert(.withFractionalSeconds) }
-            return formatter.date(from: text) != nil && bytes[10] == 84 ? year : nil
-        }
-        guard bytes.count == 7 || bytes.count == 10, bytes[4] == 45,
+        guard bytes.count == 7 || bytes.count >= 10, bytes[4] == 45,
             bytes[5...6].allSatisfy({ (48...57).contains($0) }),
             let month = Int(String(decoding: bytes[5...6], as: UTF8.self)), (1...12).contains(month)
         else { return nil }
@@ -56,6 +51,14 @@ public struct DescriptiveTags: Codable, Equatable, Sendable {
         else { return nil }
         let leap = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
         let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-        return (1...days[month - 1]).contains(day) ? year : nil
+        guard (1...days[month - 1]).contains(day) else { return nil }
+        if bytes.count > 10 {
+            // Foundation's ISO8601DateFormatter also accepts impossible dates and trailing junk.
+            let clock = String(decoding: bytes.dropFirst(10), as: UTF8.self)
+            let format =
+                #"^T(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:[.][0-9]{1,9})?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?$"#
+            guard clock.range(of: format, options: .regularExpression) != nil else { return nil }
+        }
+        return year
     }
 }

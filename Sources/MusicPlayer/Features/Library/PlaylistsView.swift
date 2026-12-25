@@ -207,7 +207,7 @@ struct PlaylistDetail: View {
                                         placeholder: "music.note.list"
                                     ).frame(width: 64, height: 64)
                                 }
-                                Text(songCountLabel(songs.count)).font(.subheadline).foregroundStyle(.secondary)
+                                Text(collectionSummary(songs)).font(.subheadline).foregroundStyle(.secondary)
                             }
                             if query.isFiltered {
                                 ScopePlaybackControls(name: playlist.name, scopes: scopes)
@@ -227,7 +227,7 @@ struct PlaylistDetail: View {
                             .secondary)
                     } else if editableOrder {
                         let move: (IndexSet, Int) -> Void = {
-                            library.moveTracks(in: id, fromOffsets: $0, toOffset: $1)
+                            library.moveTracks(in: id, fromOffsets: $0, toOffset: $1, expected: songs.map(\.id))
                         }
                         ForEach(Array(songs.enumerated()), id: \.element.id) { index, track in
                             SongRow(track: track, playlistID: id) { playback.select(track, from: songs) }
@@ -244,7 +244,8 @@ struct PlaylistDetail: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if editableOrder && songs.count > 1 { EditButton() }
-                        PlaylistActions(playlist: playlist) { dismiss() }
+                        PlaylistActions(playlist: playlist, queueTracks: scopes.results,
+                                        queueScope: query.isFiltered ? "Results" : nil) { dismiss() }
                     }
                 }
             }
@@ -257,6 +258,8 @@ struct PlaylistDetail: View {
 
 private struct PlaylistActions: View {
     let playlist: Playlist
+    var queueTracks: [Track]? = nil
+    var queueScope: String? = nil
     var didDelete: () -> Void = {}
     @Environment(LibraryStore.self) private var library
     @State private var moving = false
@@ -266,8 +269,8 @@ private struct PlaylistActions: View {
 
     var body: some View {
         Menu {
-            if !playlist.trackIDs.isEmpty {
-                QueueActions { library.songs(in: [playlist]) }
+            if !(queueTracks?.isEmpty ?? playlist.trackIDs.isEmpty) {
+                QueueActions(scope: queueScope) { queueTracks ?? library.songs(in: [playlist]) }
                 Divider()
             }
             PinAction(target: .playlist(playlist.id))

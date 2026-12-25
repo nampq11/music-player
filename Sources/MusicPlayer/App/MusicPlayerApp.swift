@@ -1,3 +1,4 @@
+import PlayerCore
 import SwiftUI
 
 @main
@@ -14,6 +15,11 @@ struct MusicPlayerApp: App {
                     playback.attach(
                         tracks: library.tracks, checkpointDirectory: directory,
                         resolveURL: { library.fileURL(for: $0) }, artworkURL: { library.artworkURL(for: $0) },
+                        shufflePolicy: { mode in
+                            ShufflePolicy(
+                                mode: mode, recentTrackIDs: library.history.lazy.map(\.trackID),
+                                hiddenTrackIDs: library.hiddenTrackIDs)
+                        },
                         onFirstPlay: { library.recordPlay($0) })
                 }
                 .onChange(of: library.tracks) { _, tracks in playback.reconcile(with: tracks) }

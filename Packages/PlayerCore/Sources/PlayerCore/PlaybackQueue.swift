@@ -38,19 +38,25 @@ public struct PlaybackQueue: Sendable {
     /// A collection command replaces the whole queue but never changes the repeat setting.
     /// Shuffle the first occurrence as well; the regular toggle preserves an already selected song.
     @discardableResult
-    public mutating func startCollection(_ tracks: [Track], shuffled: Bool) -> Track? {
-        guard !tracks.isEmpty else { return nil }
-        entries = tracks.map { QueueEntry($0) }
+    public mutating func startCollection(
+        _ tracks: [Track], shuffled: Bool, policy: ShufflePolicy = .standard
+    ) -> Track? {
+        let eligible = shuffled ? policy.eligible(tracks) : tracks
+        guard !eligible.isEmpty else { return nil }
+        entries = eligible.map { QueueEntry($0) }
         unshuffledOrder = shuffled ? entries.map(\.id) : nil
-        if shuffled { entries.shuffle() }
+        if shuffled { policy.shuffle(&entries[...]) }
         currentIndex = 0
         return current
     }
 
     @discardableResult
-    public mutating func replace(with tracks: [Track], startingAt id: UUID) -> Track? {
+    public mutating func replace(
+        with tracks: [Track], startingAt id: UUID, policy: ShufflePolicy = .standard
+    ) -> Track? {
         let shuffle = isShuffled
-        entries = tracks.map { QueueEntry($0) }
+        let eligible = shuffle ? policy.eligible(tracks, selecting: id) : tracks
+        entries = eligible.map { QueueEntry($0) }
         guard let index = entries.firstIndex(where: { $0.track.id == id }) else {
             entries = []
             currentIndex = nil
@@ -61,7 +67,7 @@ public struct PlaybackQueue: Sendable {
         if shuffle {
             unshuffledOrder = entries.map(\.id)
             let selected = entries.remove(at: index)
-            entries.shuffle()
+            policy.shuffle(&entries[...])
             entries.insert(selected, at: 0)
             currentIndex = 0
         }
@@ -125,7 +131,7 @@ public struct PlaybackQueue: Sendable {
         }
     }
 
-    public mutating func toggleShuffle() {
+    public mutating func toggleShuffle(policy: ShufflePolicy = .standard) {
         if let order = unshuffledOrder {
             let selected = currentEntryID
             let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
@@ -135,7 +141,7 @@ public struct PlaybackQueue: Sendable {
         } else if !entries.isEmpty {
             unshuffledOrder = entries.map(\.id)
             let start = currentIndex.map { $0 + 1 } ?? 0
-            entries[start...].shuffle()
+            policy.shuffle(&entries[start...])
         }
     }
 
@@ -147,6 +153,27 @@ public struct PlaybackQueue: Sendable {
         restoreSelection(to: selected)
         // A deliberate reorder makes the visible sequence the new manual order.
         unshuffledOrder = nil
+    }
+
+    /// One pass through the upcoming queue, counting repeated occurrences and not repeat-mode loops.
+    public var upcomingDuration: TimeInterval {
+        guard let currentIndex else { return 0 }
+        return entries[(currentIndex + 1)...].reduce(0) { $0 + $1.track.duration }
+    }
+
+    /// Transport and metadata may update while confirming. Never clear other occurrences than those reviewed.
+    public mutating func clearKeepingCurrent(ifMatching confirmed: PlaybackQueue) -> Bool {
+        guard currentEntryID == confirmed.currentEntryID,
+            entries.elementsEqual(confirmed.entries, by: { $0.id == $1.id })
+        else {
+            return false
+        }
+        if entries.count > 1, let currentIndex {
+            entries = [entries[currentIndex]]
+            self.currentIndex = 0
+            unshuffledOrder = nil
+        }
+        return true
     }
 
     public mutating func removeEntry(_ id: UUID) {

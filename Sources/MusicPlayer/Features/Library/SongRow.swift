@@ -24,10 +24,18 @@ struct SongRow: View {
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.libraryDisplay) private var display
+    @Environment(\.editMode) private var editMode
     @State private var showingInformation = false
     @State private var confirmingRemoval = false
-    @State private var creatingPlaylist = false
-    @State private var playlistName = ""
+    @State private var choosingPlaylist = false
+    @State private var notice: ActionNotice?
+
+    private struct ActionNotice {
+        let id = UUID()
+        let message: String
+    }
+
+    private var isHidden: Bool { library.hiddenTrackIDs.contains(track.id) }
 
     private var isFavorite: Bool { library.favoriteIDs.contains(track.id) }
 
@@ -76,7 +84,7 @@ struct SongRow: View {
                                     .accessibilityHidden(true)
                             }
                         }
-                        Text(subtitle ?? track.artist)
+                        Text(verbatim: notice?.message ?? subtitle ?? track.artist)
                             .font(compact ? .footnote : .subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
@@ -95,40 +103,19 @@ struct SongRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(track.title), \(subtitle ?? track.artist)")
             .accessibilityValue(
-                [current ? "Current song" : nil, duration.map { "Duration \($0)" }]
-                    .compactMap { $0 }.joined(separator: ", "))
+                [
+                    current ? "Current song" : nil, duration.map { "Duration \($0)" },
+                    isHidden ? "Skipped in automatic play" : nil,
+                ]
+                .compactMap { $0 }.joined(separator: ", ")
+            )
+            .contextMenu {
+                if editMode?.wrappedValue.isEditing != true { quickActions }
+            }
             Menu {
-                QueueActions { [track] }
+                quickActions
+                Button("Add to Playlist…", systemImage: "music.note.list") { choosingPlaylist = true }
                 PinAction(target: .song(track.id))
-                Button {
-                    library.toggleFavorite(track.id)
-                } label: {
-                    Label(
-                        isFavorite ? "Remove from Favorites" : "Add to Favorites",
-                        systemImage: isFavorite ? "heart.slash" : "heart")
-                }
-                Menu {
-                    ForEach(library.playlists) { playlist in
-                        Button {
-                            library.addTrack(track.id, to: playlist.id)
-                        } label: {
-                            if playlist.trackIDs.contains(track.id) {
-                                Label(playlist.name, systemImage: "checkmark")
-                            } else {
-                                Text(playlist.name)
-                            }
-                        }
-                        .disabled(playlist.trackIDs.contains(track.id))
-                    }
-                    Button {
-                        playlistName = ""
-                        creatingPlaylist = true
-                    } label: {
-                        Label("New Playlist…", systemImage: "plus")
-                    }
-                } label: {
-                    Label("Add to Playlist", systemImage: "music.note.list")
-                }
                 Button("Track Info", systemImage: "info.circle") { showingInformation = true }
                 Divider()
                 if let playlistID {
@@ -153,6 +140,30 @@ struct SongRow: View {
             .accessibilityLabel("Actions for \(track.title)")
         }
         .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 12))
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if editMode?.wrappedValue.isEditing != true {
+                playNext.tint(.indigo)
+                appendToQueue.tint(.teal)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if editMode?.wrappedValue.isEditing != true {
+                favoriteAction.tint(.pink)
+                hideAction.tint(.gray)
+            }
+        }
+        .sensoryFeedback(.success, trigger: notice?.id) { _, id in id != nil }
+        .task(id: notice?.id) {
+            guard notice != nil else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            notice = nil
+        }
+        .sheet(isPresented: $choosingPlaylist) {
+            PlaylistDestinationPicker(trackIDs: [track.id]) { name in
+                choosingPlaylist = false
+                announce("Added to \(name)")
+            }
+        }
         .sheet(isPresented: $showingInformation) {
             NavigationStack {
                 AudioInformationView(trackID: track.id)
@@ -172,20 +183,87 @@ struct SongRow: View {
         } message: {
             Text("This removes the app’s copy and its playlist entries. Your original file is not changed.")
         }
-        .alert("New Playlist", isPresented: $creatingPlaylist) {
-            TextField("Playlist name", text: $playlistName)
-            Button("Cancel", role: .cancel) {}
-            Button("Create and Add") {
-                if let id = library.createPlaylist(named: playlistName) {
-                    library.addTrack(track.id, to: id)
+    }
+
+    @ViewBuilder private var quickActions: some View {
+        playNext
+        appendToQueue
+        favoriteAction
+        hideAction
+    }
+
+    private var playNext: some View {
+        Button(scope.map { "Play Next · \($0)" } ?? "Play Next", systemImage: "text.insert") {
+            playback.enqueue([track], at: .next)
+            announce("Queued next")
+        }
+    }
+
+    private var appendToQueue: some View {
+        Button("Add to Queue", systemImage: "text.append") {
+            playback.enqueue([track], at: .last)
+            announce("Added to end of queue")
+        }
+    }
+
+    private var favoriteAction: some View {
+        Button(
+            isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "heart.slash" : "heart"
+        ) {
+            let wasFavorite = isFavorite
+            library.toggleFavorite(track.id)
+            if isFavorite != wasFavorite { announce(isFavorite ? "Added to Favorites" : "Removed from Favorites") }
+        }
+    }
+
+    private var hideAction: some View {
+        Button(
+            isHidden ? "Allow in Shuffle & Autoplay" : "Skip in Shuffle & Autoplay",
+            systemImage: isHidden ? "eye" : "eye.slash"
+        ) {
+            let desired = !isHidden
+            library.setHidden(desired, trackID: track.id)
+            if isHidden == desired { announce(desired ? "Skipped in automatic play" : "Restored to automatic play") }
+        }
+    }
+
+    private func announce(_ message: String) {
+        notice = ActionNotice(message: message)
+        if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: message) }
+    }
+}
+
+struct SkippedSongsView: View {
+    @Environment(LibraryStore.self) private var library
+    @Environment(PlaybackService.self) private var playback
+
+    var body: some View {
+        let songs = library.songOrder.sorted(library.tracks.filter { library.hiddenTrackIDs.contains($0.id) })
+        Group {
+            if songs.isEmpty {
+                ContentUnavailableView(
+                    "No skipped songs", systemImage: "eye",
+                    description: Text("Use a song’s actions to skip it in automatic play."))
+            } else {
+                List {
+                    Section {
+                        ForEach(songs) { track in
+                            SongRow(track: track) { playback.select(track, from: [track]) }
+                        }
+                    } footer: {
+                        Text(
+                            "You can still play these songs yourself. Choose Allow in Shuffle & Autoplay from a song’s actions to restore it."
+                        )
+                    }
                 }
             }
-            .disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .navigationTitle("Skipped Songs")
     }
 }
 
 struct QueueActions: View {
+    var scope: String? = nil
     let tracks: () -> [Track]
     @Environment(PlaybackService.self) private var playback
 
@@ -193,7 +271,7 @@ struct QueueActions: View {
         Button("Play Next", systemImage: "text.insert") {
             playback.enqueue(tracks(), at: .next)
         }
-        Button("Play Last", systemImage: "text.append") {
+        Button(scope.map { "Play Last · \($0)" } ?? "Play Last", systemImage: "text.append") {
             playback.enqueue(tracks(), at: .last)
         }
     }

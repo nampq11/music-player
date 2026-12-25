@@ -88,6 +88,17 @@ private func sample(
     #expect(playlist == [a, b, c])
 }
 
+@Test func albumSortUsesTheSameReleaseIdentityAndDiscSequenceAsTheAlbumScreen() throws {
+    func song(_ title: String, _ artist: String, _ disc: UInt16, _ number: UInt16) -> Track {
+        let id = UUID()
+        return Track(
+            id: id, fileName: "\(id).wav", title: title, artist: artist, album: "Sessions",
+            duration: 1, format: "WAV", byteCount: 0, albumTags: AlbumTags(disc: disc, track: number))
+    }
+    let tracks = [song("Z", "A", 1, 2), song("A", "A", 1, 3), song("B", "A", 2, 1), song("C", "B", 1, 1)]
+    #expect(try TrackQuery(sort: .album).results(in: Array(tracks.reversed())) == AlbumKey.inPlaybackOrder(tracks))
+}
+
 @Test func legacySearchMetadataIsUnknownUntilASafeRefreshCompletes() throws {
     let original = sample("Before")
     var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
@@ -108,10 +119,13 @@ private func sample(
     #expect(DescriptiveTags.genreName(String(repeating: "A", count: 1000)) == nil)
     #expect(DescriptiveTags.genreName("(13)") == nil)
     #expect(DescriptiveTags.genreName("Hi\nWorld") == nil)
-    for raw in ["2020", "2020-09", "2020-02-29", "2020-09-03T18:00:00Z"] {
+    for raw in ["2020", "2020-09", "2020-02-29", "2020-09-03T18:00:00Z", "2020-02-29T23:59:49.10+07:00"] {
         #expect(DescriptiveTags.year(from: raw) == 2020)
     }
-    for bad in ["2", "not a year", "2021-02-29", "2020-99", "2020junk", "0000"] {
+    for bad in [
+        "2", "not a year", "2021-02-29", "2020-99", "2020junk", "0000", "2021-02-29T12:00:00Z",
+        "2020-01-12T12:00:00Zjunk", "2020-01-12T24:61:00Z",
+    ] {
         #expect(DescriptiveTags.year(from: bad) == nil)
     }
     let damaged = Data(#"{"genre":22,"releaseYear":0}"#.utf8)

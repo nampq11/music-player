@@ -78,7 +78,9 @@ public struct TrackQuery: Equatable, Sendable {
 
     public static let maximumSearchBytes = 512
     public var textIsTooLong: Bool { text.utf8.prefix(Self.maximumSearchBytes + 1).count > Self.maximumSearchBytes }
-    public var isFiltered: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !filters.isEmpty }
+    public var isFiltered: Bool {
+        textIsTooLong || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !filters.isEmpty
+    }
 
     /// Grouped search links use the same normalization and typo limits as the song list.
     public func matchesLabel(_ label: String) -> Bool {
@@ -173,7 +175,12 @@ extension TrackQuerySort {
         case .collection: return .orderedSame
         case .relevance, .title: primary = .orderedSame
         case .artist: primary = name(lhs.artist, rhs.artist)
-        case .album: primary = name(lhs.album, rhs.album)
+        case .album:
+            let left = AlbumKey(lhs)
+            let right = AlbumKey(rhs)
+            if left != right { return AlbumKey.ordered(left, right) ? .orderedAscending : .orderedDescending }
+            guard lhs.id != rhs.id else { return .orderedSame }
+            return AlbumKey.trackOrder(lhs, rhs) ? .orderedAscending : .orderedDescending
         case .genre: primary = name(lhs.genre, rhs.genre)
         case .year: primary = order(lhs.releaseYear, rhs.releaseYear)
         case .newest: primary = order(lhs.addedAt, rhs.addedAt, descending: true)
