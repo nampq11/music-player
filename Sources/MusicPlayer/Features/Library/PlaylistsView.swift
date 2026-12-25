@@ -234,6 +234,7 @@ struct PlaylistDetail: View {
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
             let songs = library.songs(in: [playlist])
+            let counts = Dictionary(playlist.trackIDs.map { ($0, 1) }, uniquingKeysWith: +)
             ScopedTrackSearch(tracks: songs) { query, scopes in
                 let editableOrder = !query.isFiltered && (query.sort == .relevance || query.sort == .collection)
                 let visible = editableOrder ? playlist.entries : playlist.projectedEntries(for: scopes.results)
@@ -294,12 +295,17 @@ struct PlaylistDetail: View {
                             library.moveTracks(in: id, fromOffsets: $0, toOffset: $1, expected: playlist.entries)
                         }
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
-                            entryRow(entry, index: index, tracks: scopes.results)
-                                .moveActions(index: index, count: visible.count, move: move)
+                            entryRow(
+                                entry, index: index, tracks: scopes.results,
+                                duplicate: counts[entry.trackID, default: 0] > 1
+                            )
+                            .moveActions(index: index, count: visible.count, move: move)
                         }.onMove(perform: move)
                     } else {
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
-                            entryRow(entry, index: index, tracks: scopes.results)
+                            entryRow(
+                                entry, index: index, tracks: scopes.results,
+                                duplicate: counts[entry.trackID, default: 0] > 1)
                         }
                     }
                 }
@@ -332,14 +338,13 @@ struct PlaylistDetail: View {
             ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list")
         }
     }
-    private func entryRow(_ entry: PlaylistEntry, index: Int, tracks: [Track]) -> some View {
+    private func entryRow(_ entry: PlaylistEntry, index: Int, tracks: [Track], duplicate: Bool) -> some View {
         SongRow(
             track: tracks[index],
+            subtitle: duplicate ? "\(tracks[index].artist) · Entry \(index + 1)" : nil,
             removeFromPlaylist: { library.removeEntries([entry.id], from: id) },
             play: { playback.select(at: index, from: tracks) })
-
     }
-
 }
 
 private struct PlaylistActions: View {

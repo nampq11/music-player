@@ -85,8 +85,8 @@ struct PlaylistBulkControls: View {
         } footer: {
             Text(
                 manualOrder
-                    ? "Only selected entries in these results are edited."
-                    : "Only selected entries in these results are edited. Clear the search and use collection order to reorder."
+                    ? "Only selected entries in these results are edited. Selections outside these results are retained."
+                    : "Only selected entries in these results are edited. Selections outside these results are retained. Clear the search and use collection order to reorder."
             )
         }
         .sheet(item: $transfer) { request in
@@ -107,6 +107,9 @@ struct PlaylistBulkControls: View {
         ) {
             Button("Remove \(removing.count) Entries", role: .destructive) {
                 library.removeEntries(removing, from: playlist.id)
+                if let current = library.playlists.first(where: { $0.id == playlist.id }) {
+                    selected.formIntersection(current.entries.map(\.id))
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {

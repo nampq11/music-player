@@ -72,7 +72,9 @@ final class PlaybackService {
     var hasPlayableItem: Bool { player.currentItem != nil && player.currentItem?.status != .failed }
 
     var sleepTimerTargetID: UUID? {
-        guard let id = queue.currentEntryID, playbackRequested || position < duration, hasPlayableItem else {
+        guard let track = currentTrack, !unavailableTrackIDs.contains(track.id), let id = queue.currentEntryID,
+            playbackRequested || position < duration, hasPlayableItem
+        else {
             return nil
         }
         return id
@@ -319,19 +321,19 @@ final class PlaybackService {
     func play() {
         // An explicit Play after suspension may start again once an overdue timer has been consumed.
         stopForExpiredSleepTimer()
+        setQueueUndo(nil)
         startCurrentPlayback()
     }
 
     private func startCurrentPlayback() {
         guard currentTrack != nil else { return }
-        setQueueUndo(nil)
         cancelAutoplaySelection()
         if !hasPlayableItem {
             loadCurrent(playing: true, at: position)
             return
         }
         intent.requestPlay()
-        if duration > 0, position >= duration {
+        if pendingSeek == nil, seekID == nil, duration > 0, position >= duration {
             endListeningParticipation()
             listeningMeter = ListeningMeter()
             queueDirty = true  // Restarting the same occurrence begins a new generation.
@@ -724,7 +726,11 @@ final class PlaybackService {
 
     func interruptionEnded(shouldResume: Bool) {
         guard !stopForExpiredSleepTimer(), intent.interruptionEnded(shouldResume: shouldResume) else { return }
-        if duration > 0, position >= duration, stopForExpiredSleepTimer(ending: queue.currentEntryID) { return }
+        if pendingSeek == nil, seekID == nil, duration > 0, position >= duration,
+            stopForExpiredSleepTimer(ending: queue.currentEntryID)
+        {
+            return
+        }
         startCurrentPlayback()
     }
 

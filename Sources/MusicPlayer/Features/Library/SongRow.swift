@@ -134,7 +134,7 @@ struct SongRow: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Actions for \(track.title)")
+            .accessibilityLabel("Actions for \(track.title), \(subtitle ?? track.artist)")
         }
         .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 12))
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -263,6 +263,7 @@ struct SkippedSongsView: View {
             }
         }
         .navigationTitle("Skipped Songs")
+        .modifier(QueueUndoToolbar())
     }
 }
 
