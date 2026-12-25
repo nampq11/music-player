@@ -7,6 +7,7 @@ import PlayerCore
 final class LibraryStore {
     private var catalog = LibraryCatalog()
     private let storage: LibraryStorage?
+    private(set) var privateListening = UserDefaults.standard.bool(forKey: "privateListening")
     private var importTask: Task<Void, Never>?
     private(set) var importReport: ImportReport?
     private(set) var isCancellingImport = false
@@ -20,8 +21,18 @@ final class LibraryStore {
     var checkpointDirectory: URL? { storage?.root }
     var tracks: [Track] { catalog.tracks }
     var playlists: [Playlist] { catalog.playlists }
+    var folders: [PlaylistFolder] { catalog.folders }
+    var pins: [LibraryPin] { catalog.pins }
     var favoriteIDs: Set<UUID> { catalog.favoriteIDs }
+    var hiddenTrackIDs: Set<UUID> { catalog.hiddenTrackIDs }
     var history: [PlayEvent] { catalog.history }
+    var smartPlaylists: [SmartPlaylist] { catalog.smartPlaylists }
+    var collectionSnapshot: LibraryCatalog { catalog }
+    func saveSmartPlaylist(_ playlist: SmartPlaylist, replacing original: SmartPlaylist?) throws {
+        guard smartPlaylists.first(where: { $0.id == playlist.id }) == original else { throw CatalogError.notFound }
+        try commit { try $0.saveSmartPlaylist(playlist) }
+    }
+    func deleteSmartPlaylist(_ id: UUID) { edit { $0.deleteSmartPlaylist(id) } }
     var recentlyPlayed: [Track] { catalog.recentlyPlayed }
 
     init() {
@@ -96,14 +107,19 @@ final class LibraryStore {
 
     func refreshAlbumTags() async {
         guard !isRefreshingAlbumTags, let storage else { return }
-        let missing = tracks.filter { $0.albumTags == nil }
+        let missing = tracks.filter { $0.albumTags == nil || $0.descriptiveTags == nil }
         guard !missing.isEmpty else { return }
         isRefreshingAlbumTags = true
         defer { isRefreshingAlbumTags = false }
         do {
-            let updates = try await AudioImport.refreshAlbumTags(for: missing, storage: storage)
+            let updates = try await AudioImport.refreshLibraryTags(for: missing, storage: storage)
             try Task.checkCancellation()
-            if !updates.isEmpty { try commit { $0.applyAlbumTags(updates) } }
+            if !updates.isEmpty {
+                try commit {
+                    $0.applyAlbumTags(updates.mapValues(\.album))
+                    $0.applyDescriptiveTags(updates.mapValues(\.descriptive))
+                }
+            }
             if updates.count < missing.count {
                 errorMessage = "Some stored files could not be read. Their album details can be refreshed later."
             }
@@ -192,26 +208,102 @@ final class LibraryStore {
         }
     }
 
+    func isPinned(_ target: LibraryPinTarget) -> Bool { catalog.isPinned(target) }
+    func setPinned(_ pinned: Bool, target: LibraryPinTarget) { edit { try $0.setPinned(pinned, target: target) } }
+    func removePin(_ id: UUID) { edit { $0.removePin(id) } }
+    func movePins(fromOffsets offsets: IndexSet, toOffset destination: Int, expected: [UUID]) {
+        // A background catalog change must not reinterpret move offsets for different pins.
+        guard catalog.pins.map(\.id) == expected else { return }
+        edit { $0.movePins(fromOffsets: offsets, toOffset: destination) }
+    }
+
+    func createFolder(named name: String, in parentID: UUID?) {
+        edit { _ = try $0.createFolder(named: name, in: parentID) }
+    }
+    func renameFolder(_ id: UUID, to name: String) { edit { try $0.renameFolder(id, to: name) } }
+    func deleteFolder(_ id: UUID) { edit { try $0.deleteFolder(id) } }
+    func moveFolder(_ id: UUID, into parentID: UUID?) { edit { try $0.moveFolder(id, into: parentID) } }
+    func movePlaylist(_ id: UUID, toFolder parentID: UUID?) { edit { try $0.movePlaylist(id, toFolder: parentID) } }
+    func excludedFolderDestinations(for id: UUID) -> Set<UUID> { catalog.excludedFolderDestinations(for: id) }
+
+    func reorderFolders(in parent: UUID?, fromOffsets offsets: IndexSet, toOffset destination: Int, expected: [UUID]) {
+        guard catalog.folders(in: parent).map(\.id) == expected else { return }
+        edit { $0.reorderFolders(in: parent, fromOffsets: offsets, toOffset: destination) }
+    }
+
+    func setHidden(_ hidden: Bool, trackID: UUID) { edit { try $0.setHidden(hidden, trackID: trackID) } }
     func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }
-    @discardableResult
-    func createPlaylist(named name: String) -> UUID? {
-        do {
-            try commit { try $0.createPlaylist(named: name) }
-            return catalog.playlists.last?.id
-        } catch {
-            errorMessage = error.localizedDescription
-            return nil
-        }
+    func createPlaylist(named name: String, in folderID: UUID? = nil) {
+        edit { try $0.createPlaylist(named: name, in: folderID) }
+    }
+    func createPlaylist(named name: String, adding trackIDs: [UUID]) throws {
+        try commit { try $0.createPlaylist(named: name, adding: trackIDs) }
     }
     func renamePlaylist(_ id: UUID, to name: String) { edit { try $0.renamePlaylist(id, to: name) } }
     func deletePlaylist(_ id: UUID) { edit { try $0.deletePlaylist(id) } }
     func addTrack(_ trackID: UUID, to playlistID: UUID) { edit { try $0.addTrack(trackID, to: playlistID) } }
+    func addTracks(_ trackIDs: [UUID], to playlistID: UUID) throws {
+        try commit { try $0.addTracks(trackIDs, to: playlistID) }
+    }
     func removeTrack(_ trackID: UUID, from playlistID: UUID) { edit { try $0.removeTrack(trackID, from: playlistID) } }
-    func moveTracks(in id: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int) {
+    func moveTracks(in id: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int, expected: [UUID]) {
+        guard catalog.playlists.first(where: { $0.id == id })?.trackIDs == expected else { return }
         edit { try $0.moveTracks(in: id, fromOffsets: offsets, toOffset: destination) }
     }
-    func recordPlay(_ trackID: UUID) { edit { $0.recordPlay(trackID) } }
-    func clearHistory() { edit { $0.clearHistory() } }
+    var listeningTotals: [UUID: ListeningTotal] { catalog.listeningTotals }
+    func listeningReport(_ period: ListeningPeriod, at date: Date, previous: Bool) -> ListeningReport {
+        catalog.listeningReport(period: period, at: date, previous: previous)
+    }
+
+    func setPrivateListening(_ enabled: Bool) {
+        privateListening = enabled
+        UserDefaults.standard.set(enabled, forKey: "privateListening")
+    }
+
+    func recordPlay(_ trackID: UUID, eventID: UUID) -> Bool {
+        guard !privateListening, let storage else { return false }
+        do {
+            var updated = catalog
+            guard updated.recordPlay(trackID, eventID: eventID) else { return false }
+            try storage.save(updated)
+            catalog = updated
+            return true
+        } catch {
+            errorMessage = "This play could not be recorded. Check available storage."
+            return false
+        }
+    }
+
+    func checkpointListening(_ progress: ListeningProgress) {
+        guard !privateListening, let storage else { return }
+        var updated = catalog
+        guard updated.applyListeningProgress(progress) else { return }
+        do {
+            // No full-library serialization on the periodic media clock.
+            try storage.saveListeningProgress(progress)
+            catalog = updated
+        } catch {
+            errorMessage = "Listening time could not be saved. Check available storage."
+        }
+    }
+
+    func removeHistoryEvent(_ id: UUID) { eraseListening { $0.removeHistoryEvent(id) } }
+    func removeListening(in interval: DateInterval) {
+        eraseListening { catalog in
+            guard catalog.removeListening(in: interval) else { throw CatalogError.invalidIndex }
+        }
+    }
+    func clearHistory() { eraseListening { $0.clearHistory() } }
+
+    private func eraseListening(_ change: (inout LibraryCatalog) throws -> Void) {
+        guard let storage else { return }
+        do {
+            var updated = catalog
+            try change(&updated)
+            try storage.saveRemovingListening(updated, replacing: catalog)
+            catalog = updated
+        } catch { errorMessage = "Listening data could not be removed. \(error.localizedDescription)" }
+    }
 
     var songOrder: SongOrder {
         // The previous app stored this preference in UserDefaults; do not reset it on upgrade.

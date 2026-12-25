@@ -10,6 +10,20 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
+def source_versions() -> dict[str, str]:
+    with (ROOT / "Info.plist").open("rb") as stream:
+        plist = plistlib.load(stream)
+    versions = {
+        "CFBundleShortVersionString": plist["CFBundleShortVersionString"],
+        "CFBundleVersion": plist["CFBundleVersion"],
+    }
+    for key, pattern in (("CFBundleShortVersionString", r"[0-9]+\.[0-9]+\.[0-9]+"),
+                         ("CFBundleVersion", r"[0-9]+(?:\.[0-9]+){0,2}")):
+        if not isinstance(versions[key], str) or not re.fullmatch(pattern, versions[key]):
+            raise ValueError(f"Invalid {key}: use numeric version components")
+    return versions
+
+
 def version_tuple(value: int) -> tuple[int, int, int]:
     return value >> 16, (value >> 8) & 255, value & 255
 
@@ -18,6 +32,9 @@ def check_app_sdk(app: Path, expected_sdk: str, simulator: bool) -> None:
     """Read, never rewrite, the load commands of xtool's thin arm64 executable."""
     with (app / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
+    for key, expected in source_versions().items():
+        if info.get(key) != expected:
+            raise ValueError(f"Bundle {key} differs from the source version")
     executable = info["CFBundleExecutable"]
     if not isinstance(executable, str) or Path(executable).name != executable:
         raise ValueError("Invalid bundle executable name")
@@ -66,10 +83,11 @@ def check_app_sdk(app: Path, expected_sdk: str, simulator: bool) -> None:
     if sdk < (27, 0, 0):
         raise ValueError("iOS 27 or newer SDK required for the target UI")
     print(f"Verified Mach-O platform {platform}, minimum {minimum_text}, SDK {sdk_text}.")
+    print(f"Verified bundle version {info['CFBundleShortVersionString']} (build {info['CFBundleVersion']}).")
 
 
 def check_preview(image: Path) -> None:
-    """Check the collection actions and paused mini player in a populated Library screenshot."""
+    """Check the pinned collection, collection actions and paused mini player in a populated Library screenshot."""
     output = subprocess.check_output(
         ["tesseract", str(image), "stdout", "-l", "eng", "--psm", "11", "tsv"],
         text=True, timeout=30,
@@ -92,7 +110,9 @@ def check_preview(image: Path) -> None:
     for action in ("play", "shuffle"):
         if not re.search(rf"\b{action}\s+all\b", upper):
             raise ValueError(f"Missing {action.title()} All in Library header of {image.name}")
-    print(f"Verified collection actions and paused mini player in {image.name}.")
+    if not re.search(r"\bpins\b", upper) or "quiet studies" not in upper:
+        raise ValueError(f"Missing pinned collection in Library header of {image.name}")
+    print(f"Verified pinned collection, collection actions and paused mini player in {image.name}.")
 
 
 def main() -> None:
@@ -124,6 +144,7 @@ def main() -> None:
 
     with (ROOT / "Info.plist").open("rb") as stream:
         plist = plistlib.load(stream)
+    source_versions()
     assert "audio" in plist["UIBackgroundModes"], "Background audio mode is missing"
     assert isinstance(plist.get("UILaunchScreen"), dict), "iOS launch screen configuration is missing"
 

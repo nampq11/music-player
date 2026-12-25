@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 struct LibraryBackupView: View {
     @Environment(LibraryStore.self) private var library
-    @State private var export: ExportedBackup?
+    @State private var export: ExportedJSONDocument?
     @State private var showingExporter = false
     @State private var showingImporter = false
     @State private var confirming = false
@@ -26,7 +26,7 @@ struct LibraryBackupView: View {
                 Text("Library organization")
             } footer: {
                 Text(
-                    "Saves song metadata, playlists and their order, favorites and library sort. Audio, covers, lyrics and history are not included. Keep your original audio separately and save the unencrypted backup somewhere private."
+                    "Saves song metadata, playlists and folders in saved order, favorites and library sort. Audio, covers, lyrics and history are not included. Keep your original audio separately and save the unencrypted backup somewhere private."
                 )
             }
             .disabled(work != nil)
@@ -43,6 +43,7 @@ struct LibraryBackupView: View {
                     LabeledContent(
                         "Songs matched", value: "\(preview.songCount - preview.missing.count) of \(preview.songCount)")
                     LabeledContent("Playlists", value: "\(preview.playlistCount)")
+                    LabeledContent("Playlist folders", value: "\(preview.folderCount)")
                     LabeledContent("Favorites", value: "\(preview.favoriteCount)")
                     LabeledContent("Library sort", value: preview.songOrder.rawValue)
                 }
@@ -51,7 +52,7 @@ struct LibraryBackupView: View {
                         Button("Replace Library Organization…", role: .destructive) { confirming = true }
                     } footer: {
                         Text(
-                            "Replaces all current playlists, favorites and library sort, including entries not in this backup. Songs, playback settings and listening history stay on this device."
+                            "Replaces all current playlists, folders, favorites and library sort, including entries not in this backup. Songs, playback settings and listening history stay on this device."
                         )
                     }
                 } else {
@@ -91,7 +92,8 @@ struct LibraryBackupView: View {
             }
         }
         .confirmationDialog(
-            "Replace playlists, favorites and library sort?", isPresented: $confirming, titleVisibility: .visible
+            "Replace playlists, folders, favorites and library sort?", isPresented: $confirming,
+            titleVisibility: .visible
         ) {
             Button("Replace Organization", role: .destructive) {
                 guard let preview else { return }
@@ -104,7 +106,7 @@ struct LibraryBackupView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "This replaces \(library.playlists.count) current playlists and \(library.favoriteIDs.count) favorites. No audio files will be added, changed or removed."
+                "This replaces \(library.playlists.count) current playlists, \(library.folders.count) folders and \(library.favoriteIDs.count) favorites. No audio files will be added, changed or removed."
             )
         }
         .onDisappear { work?.cancel() }
@@ -114,7 +116,7 @@ struct LibraryBackupView: View {
         start {
             let bytes = try await library.exportBackup()
             try Task.checkCancellation()
-            export = ExportedBackup(bytes: bytes)
+            export = ExportedJSONDocument(bytes: bytes)
             showingExporter = true
         }
     }
@@ -144,7 +146,7 @@ struct LibraryBackupView: View {
 }
 
 /// Incoming files use the coordinated, bounded reader; FileDocument is only used to export.
-private struct ExportedBackup: FileDocument {
+struct ExportedJSONDocument: FileDocument {
     static let readableContentTypes = [UTType.json]
     let bytes: Data
 

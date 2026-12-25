@@ -23,6 +23,7 @@ struct NativeImportCheck {
         try source.createPlaylist(named: "Offline")
         try source.addTrack(track.id, to: source.playlists[0].id)
         try source.toggleFavorite(track.id)
+        try source.setPinned(true, target: .song(track.id))
         let exported = try await BackupFiles.export(catalog: source, order: .artist, storage: storage)
         let file = root.appendingPathComponent("Backup.json")
         try exported.write(to: file)
@@ -36,7 +37,7 @@ struct NativeImportCheck {
         let restored = try preview.restore(replacing: target, in: replacement)
         try require(
             restored.tracks == [newTrack] && restored.playlists[0].trackIDs == [newTrack.id]
-                && restored.favoriteIDs == [newTrack.id] && restored.songOrder == .artist,
+                && restored.favoriteIDs == [newTrack.id] && restored.songOrder == .artist && restored.pins.isEmpty,
             "native backup restores organization only")
         try require(try replacement.load() == restored, "restored organization persisted")
         guard let owned = replacement.readableAudioURL(for: newTrack) else { throw Failure.mismatch("stored song") }
@@ -232,8 +233,12 @@ struct NativeImportCheck {
         try catalog.createPlaylist(named: "Sample playlist")
         if let playlist = catalog.playlists.first {
             try catalog.addTrack(selected.id, to: playlist.id)
+            try catalog.setPinned(true, target: .playlist(playlist.id))
         }
+        try catalog.setPinned(true, target: .album(selected.id))
+        try catalog.movePins(fromOffsets: IndexSet(integer: 1), toOffset: 0)
         try storage.save(catalog)
+        try require(try storage.load().pins == catalog.pins, "preview pin order persisted")
         var queue = PlaybackQueue()
         queue.replace(with: catalog.tracks, startingAt: selected.id)
         let checkpoints = PlaybackCheckpointStore(directory: root)
@@ -583,7 +588,7 @@ struct NativeImportCheck {
         var tags = Data()
         for (frame, text) in [
             ("TALB", "Two Discs"), ("TPE1", "Guest"), ("TPE2", "Collection"),
-            ("TRCK", "03/12"), ("TPOS", "2/2"),
+            ("TCON", "Jazz"), ("TRCK", "03/12"), ("TPOS", "2/2"),
             ("TXXX", "REPLAYGAIN_TRACK_GAIN\0-6.0 dB"),
             ("TXXX", "REPLAYGAIN_TRACK_PEAK\u{0}1.05"),
         ] {
@@ -604,11 +609,15 @@ struct NativeImportCheck {
         let expected = AlbumTags(artist: "Collection", disc: 2, track: 3)
         try require(imported.artist == "Guest" && imported.album == "Two Discs", "performer and album")
         try require(imported.albumTags == expected, "ID3 album artist, disc and track")
+        try require(
+            imported.genre == "Jazz" && imported.releaseYear == nil && imported.addedAt != nil, "local search metadata")
         let expectedGain = ReplayGainTags(trackGain: -6, trackPeak: 1.05)
         try require(imported.replayGain == expectedGain, "ID3 ReplayGain metadata")
         try FileManager.default.removeItem(at: source)  // Refresh must need only the app-owned copy.
-        let refreshed = try await AudioImport.refreshAlbumTags(for: [imported], storage: storage)
-        try require(refreshed[imported.id] == expected, "album refresh from owned copy")
+        let refreshed = try await AudioImport.refreshLibraryTags(for: [imported], storage: storage)
+        try require(
+            refreshed[imported.id]?.album == expected && refreshed[imported.id]?.descriptive.genre == "Jazz",
+            "album refresh from owned copy")
         let refreshedGain = try await AudioImport.refreshReplayGainTags(for: [imported], storage: storage)
         try require(refreshedGain[imported.id] == expectedGain, "ReplayGain refresh from owned copy")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("tagged copy") }
@@ -642,13 +651,19 @@ struct NativeImportCheck {
             item.value = Data(bytes) as NSData
             return item
         }
+        let released = AVMutableMetadataItem()
+        released.identifier = .iTunesMetadataReleaseDate
+        released.dataType = kCMMetadataBaseDataType_UTF8 as String
+        released.value = "2020-05-12" as NSString
         session.metadata = [
-            artist, number(.iTunesMetadataTrackNumber, [0, 0, 0, 3, 0, 12, 0, 0]),
+            released, artist, number(.iTunesMetadataTrackNumber, [0, 0, 0, 3, 0, 12, 0, 0]),
             number(.iTunesMetadataDiscNumber, [0, 0, 0, 2, 0, 2]),
         ]
         try await session.export(to: file, as: .m4a)
         let imported = try await AudioImport.prepare(file, storage: storage)
         try require(imported.albumTags == AlbumTags(artist: "Collection", disc: 2, track: 3), "M4A album tags")
+        try require(
+            imported.releaseYear == 2020 && imported.genre == nil, "actual iTunes release tag and missing genre")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("M4A copy") }
         try require(try Data(contentsOf: copy) == Data(contentsOf: file), "import must not re-encode M4A")
         try storage.discard(imported)

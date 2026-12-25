@@ -15,12 +15,22 @@ final class PlaybackService {
     private(set) var sleepDeadline: Date?
     private(set) var playbackMode = PlaybackMode.load()
     private(set) var replayGainMode = ReplayGainMode.load()
+    private(set) var shuffleMode = ShuffleMode.load()
+    private(set) var autoplayEnabled = UserDefaults.standard.bool(forKey: "localAutoplay")
+    var autoplaySuspended: Bool { queue.autoplaySuspended }
     var errorMessage: String?
 
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private let bindings = PlaybackBindings()
     @ObservationIgnored private var resolveURL: (@MainActor (Track) -> URL?)?
-    @ObservationIgnored private var onFirstPlay: (@MainActor (UUID) -> Void)?
+    @ObservationIgnored private var onFirstPlay: (@MainActor (UUID, UUID) -> Bool)?
+    @ObservationIgnored private var onListeningProgress: (@MainActor (ListeningProgress) -> Void)?
+    @ObservationIgnored private var listeningMeter = ListeningMeter()
+    @ObservationIgnored private var lastListeningSave = ContinuousClock.now
+    @ObservationIgnored private var readShufflePolicy: @MainActor (ShuffleMode) -> ShufflePolicy = {
+        ShufflePolicy(mode: $0)
+    }
+    @ObservationIgnored private var unavailableTrackIDs: Set<UUID> = []
     @ObservationIgnored private var checkpointStore: PlaybackCheckpointStore?
     @ObservationIgnored private var savedGeneration: UUID?
     @ObservationIgnored private var queueDirty = false
@@ -29,9 +39,13 @@ final class PlaybackService {
     @ObservationIgnored private var itemID = UUID()
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var seekID: UUID?
-    @ObservationIgnored private var recorded = false
     @ObservationIgnored private var sessionActive = false
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private var autoplayCatalog: (@MainActor () -> LibraryCatalog)?
+    @ObservationIgnored private var autoplayTask: Task<Void, Never>?
+    @ObservationIgnored private var autoplayTicket: UUID?
+    @ObservationIgnored private var skippedForAutoplay: Set<UUID> = []
+    @ObservationIgnored private var recentForAutoplay: [UUID] = []
 
     var currentTrack: Track? { queue.current }
     var duration: Double { currentTrack?.duration ?? 0 }
@@ -39,11 +53,18 @@ final class PlaybackService {
 
     func attach(
         tracks: [Track], checkpointDirectory: URL, resolveURL: @escaping @MainActor (Track) -> URL?,
-        artworkURL: @escaping @MainActor (Track) -> URL?, onFirstPlay: @escaping @MainActor (UUID) -> Void
+        artworkURL: @escaping @MainActor (Track) -> URL?,
+        shufflePolicy: @escaping @MainActor (ShuffleMode) -> ShufflePolicy,
+        onFirstPlay: @escaping @MainActor (UUID, UUID) -> Bool,
+        onListeningProgress: @escaping @MainActor (ListeningProgress) -> Void,
+        autoplayCatalog: @escaping @MainActor () -> LibraryCatalog
     ) {
         guard self.resolveURL == nil else { return }
         self.resolveURL = resolveURL
+        self.autoplayCatalog = autoplayCatalog
         self.onFirstPlay = onFirstPlay
+        readShufflePolicy = shufflePolicy
+        self.onListeningProgress = onListeningProgress
         bindings.connect(self, player: player, artworkURL: artworkURL)
 
         do {
@@ -62,18 +83,29 @@ final class PlaybackService {
     }
 
     func playCollection(_ tracks: [Track], shuffled: Bool) {
-        guard queue.startCollection(tracks, shuffled: shuffled) != nil else { return }
+        let policy = policyForNewOrder(shuffled)
+        guard queue.startCollection(tracks, shuffled: shuffled, policy: policy) != nil else {
+            if shuffled, !tracks.isEmpty {
+                errorMessage = "No songs are eligible for this shuffle. You can still choose a song to play."
+            }
+            return
+        }
+        resetAutoplaySession()
         checkpointQueueChange(loadPlaying: true)
     }
 
     func select(_ track: Track, from tracks: [Track]) {
         guard tracks.contains(where: { $0.id == track.id }) else { return }
-        queue.replace(with: tracks, startingAt: track.id)
+        resetAutoplaySession()
+        let policy = policyForNewOrder(queue.isShuffled)
+        queue.replace(with: tracks, startingAt: track.id, policy: policy)
         checkpointQueueChange(loadPlaying: true)
     }
 
     func selectEntry(_ id: UUID) {
+        let skipped = id != queue.currentEntryID ? currentTrack?.id : nil
         guard queue.selectEntry(id) != nil else { return }
+        if autoplayEnabled, let skipped { skippedForAutoplay.insert(skipped) }
         checkpointQueueChange(loadPlaying: true)
     }
 
@@ -88,9 +120,22 @@ final class PlaybackService {
     func removeEntries(_ ids: [UUID]) {
         let old = queue.currentEntryID
         let count = queue.entries.count
+        if autoplayEnabled {
+            let removed = Set(ids)
+            skippedForAutoplay.formUnion(queue.entries.lazy.filter { removed.contains($0.id) }.map { $0.track.id })
+        }
         for id in ids { queue.removeEntry(id) }
         guard queue.entries.count != count else { return }
         checkpointQueueChange(loadPlaying: old != queue.currentEntryID ? playbackRequested : nil)
+    }
+
+    func clearQueue(confirmed: PlaybackQueue) {
+        let suspended = queue.autoplaySuspended
+        guard queue.clearKeepingCurrent(ifMatching: confirmed) else {
+            errorMessage = "The queue changed. Review it again before clearing."
+            return
+        }
+        if confirmed.entries.count > 1 || suspended != queue.autoplaySuspended { checkpointQueueChange() }
     }
 
     func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int) {
@@ -101,8 +146,21 @@ final class PlaybackService {
     }
 
     func toggleShuffle() {
-        queue.toggleShuffle()
+        let policy = policyForNewOrder(!queue.isShuffled)
+        queue.toggleShuffle(policy: policy)
         checkpointQueueChange()
+    }
+
+    private func policyForNewOrder(_ shuffling: Bool) -> ShufflePolicy {
+        guard shuffling else { return .standard }
+        var policy = readShufflePolicy(shuffleMode)
+        policy.excludedTrackIDs.formUnion(unavailableTrackIDs)
+        return policy
+    }
+
+    func setShuffleMode(_ mode: ShuffleMode) {
+        shuffleMode = mode
+        mode.save()
     }
 
     func cycleRepeatMode() {
@@ -111,6 +169,9 @@ final class PlaybackService {
     }
 
     func reconcile(with tracks: [Track]) {
+        if !unavailableTrackIDs.isEmpty {
+            unavailableTrackIDs.formIntersection(tracks.lazy.map(\.id))
+        }
         let previousSelection = queue.currentEntryID
         let previousCount = queue.entries.count
         queue.reconcile(with: tracks)
@@ -123,7 +184,9 @@ final class PlaybackService {
     }
 
     func next() {
+        let skipped = currentTrack?.id
         guard queue.next() != nil else { return }
+        if autoplayEnabled, let skipped { skippedForAutoplay.insert(skipped) }
         checkpointQueueChange(loadPlaying: playbackRequested)
     }
 
@@ -137,13 +200,15 @@ final class PlaybackService {
 
     func play() {
         guard currentTrack != nil else { return }
+        cancelAutoplaySelection()
         if !hasPlayableItem {
             loadCurrent(playing: true, at: position)
             return
         }
         intent.requestPlay()
         if duration > 0, position >= duration {
-            recorded = false
+            endListeningParticipation()
+            listeningMeter = ListeningMeter()
             queueDirty = true  // Restarting the same occurrence begins a new generation.
             seek(to: 0)
         } else {
@@ -152,6 +217,8 @@ final class PlaybackService {
     }
 
     func pause() {
+        cancelAutoplaySelection()
+        suspendListeningInterval()
         intent.pause()
         player.pause()
         isPlaying = false
@@ -166,6 +233,8 @@ final class PlaybackService {
 
     func seek(to seconds: Double) {
         guard hasPlayableItem, seconds.isFinite else { return }
+        cancelAutoplaySelection()
+        suspendListeningInterval()
         position = max(0, min(seconds, duration))
         pendingSeek = position
         seekID = nil
@@ -233,13 +302,15 @@ final class PlaybackService {
     }
 
     private func loadCurrent(playing: Bool, at start: Double = 0) {
+        cancelAutoplaySelection()
+        endListeningParticipation()
         itemID = UUID()
         bindings.disconnectItem()
         player.pause()
         player.replaceCurrentItem(with: nil)
         applyPlaybackVolume()
         seekID = nil
-        recorded = false
+        listeningMeter = ListeningMeter()
         isPlaying = false
         if playing { intent.requestPlay() } else { intent.pause() }
         position = min(max(0, start), duration)
@@ -251,6 +322,7 @@ final class PlaybackService {
         guard let url = resolveURL?(track), url.isFileURL,
             FileManager.default.fileExists(atPath: url.path)
         else {
+            unavailableTrackIDs.insert(track.id)
             errorMessage = "The audio file is missing. Remove the track and import it again."
             pause()
             return
@@ -267,12 +339,14 @@ final class PlaybackService {
         if item.status == .failed {
             playbackFailed(id)
         } else if item.status == .readyToPlay {
+            if let track = currentTrack { unavailableTrackIDs.remove(track.id) }
             applyIntentWhenReady()
         }
     }
 
     func playbackFailed(_ id: UUID) {
         guard itemID == id else { return }
+        if let track = currentTrack { unavailableTrackIDs.insert(track.id) }
         errorMessage = "The audio could not be played. Try another track or import the file again."
         pause()
     }
@@ -297,7 +371,7 @@ final class PlaybackService {
                         return
                     }
                     self.applyIntentWhenReady()
-                    self.bindings.publish(self)
+                    self.transportChanged()
                 }
             }
             return
@@ -320,12 +394,45 @@ final class PlaybackService {
     }
 
     func transportChanged() {
-        isPlaying = playbackRequested && player.timeControlStatus == .playing
-        if isPlaying, !recorded, let track = currentTrack {
-            recorded = true
-            onFirstPlay?(track.id)
+        let advancing = playbackRequested && player.timeControlStatus == .playing
+        if isPlaying && !advancing { suspendListeningInterval() }
+        isPlaying = advancing
+        if advancing, pendingSeek == nil, let track = currentTrack, let onFirstPlay,
+            listeningMeter.begin(record: { onFirstPlay(track.id, $0) })
+        {
+            lastListeningSave = .now
         }
+        if advancing { sampleListening() }
         bindings.publish(self)
+    }
+
+    private func sampleListening() {
+        guard listeningMeter.eventID != nil, isPlaying, pendingSeek == nil, player.currentItem != nil else { return }
+        listeningMeter.sample(
+            position: player.currentTime().seconds, uptime: ProcessInfo.processInfo.systemUptime, date: Date())
+    }
+
+    func checkpointListening() {
+        sampleListening()
+        persistListening()
+    }
+
+    private func persistListening() {
+        lastListeningSave = .now
+        guard let listeningEventID = listeningMeter.eventID, let days = listeningMeter.takeChangedDays() else { return }
+        onListeningProgress?(ListeningProgress(eventID: listeningEventID, days: days))
+    }
+
+    private func suspendListeningInterval() {
+        checkpointListening()
+        listeningMeter.breakContinuity()
+    }
+
+    /// A play interrupted by a privacy change stays unrecorded until the next fresh start.
+    func endListeningParticipation(for event: UUID? = nil) {
+        if let event, event != listeningMeter.eventID { return }
+        suspendListeningInterval()
+        listeningMeter.excludeCurrentPlay()
     }
 
     func updatePosition() {
@@ -338,25 +445,126 @@ final class PlaybackService {
                 positionDirty = true
             }
         }
-        if isPlaying, lastSave.duration(to: .now) >= .seconds(15) { saveState() }
+        if isPlaying {
+            if player.timeControlStatus == .playing { sampleListening() } else { listeningMeter.breakContinuity() }
+            if listeningMeter.eventID != nil, lastListeningSave.duration(to: .now) >= .seconds(60) {
+                persistListening()
+            }
+            if lastSave.duration(to: .now) >= .seconds(15) { saveState() }
+        }
     }
 
-    func reachedEnd(_ id: UUID) {
-        guard itemID == id, playbackRequested, pendingSeek == nil else { return }
+    private func isCurrentEnd(_ id: UUID) -> Bool {
+        guard itemID == id, playbackRequested, pendingSeek == nil, seekID == nil else { return false }
         // Ignore an end notification queued before a seek back into the same item.
         let end = player.currentItem?.duration.seconds ?? .nan
         let now = player.currentTime().seconds
-        if end.isFinite, now.isFinite, now + 0.5 < end { return }
+        return !(end.isFinite && now.isFinite && now + 0.5 < end)
+    }
+
+    func reachedEnd(_ id: UUID) {
+        guard isCurrentEnd(id), !stopForExpiredSleepTimer() else { return }
+        endListeningParticipation()
+        if autoplayEnabled, let current = currentTrack?.id {
+            recentForAutoplay.removeAll { $0 == current }
+            recentForAutoplay.append(current)
+            if recentForAutoplay.count > 5 { recentForAutoplay.removeFirst() }
+        }
         if queue.advanceAfterEnd() != nil {
             checkpointQueueChange(loadPlaying: true)
-        } else {
+        } else if autoplayEnabled, !autoplaySuspended, let seed = currentTrack, let input = autoplayCatalog?() {
             position = duration
             positionDirty = true
-            pause()
+            selectAutoplay(after: seed, endID: id, catalog: input)
+        } else {
+            stopAtEnd()
+        }
+    }
+
+    func setAutoplay(_ enabled: Bool) {
+        let selectingAtEnd = autoplayTicket != nil
+        autoplayEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "localAutoplay")
+        let suspended = queue.autoplaySuspended
+        resetAutoplaySession()
+        queue.resumeAutoplay()
+        if suspended { checkpointQueueChange() }
+        if !enabled, selectingAtEnd {
+            cancelAutoplaySelection()
+            if isCurrentEnd(itemID) {
+                if queue.advanceAfterEnd() != nil {
+                    checkpointQueueChange(loadPlaying: true)
+                } else {
+                    stopAtEnd()
+                }
+            }
+        }
+    }
+
+    private func resetAutoplaySession() {
+        skippedForAutoplay.removeAll()
+        recentForAutoplay.removeAll()
+    }
+
+    private func stopAtEnd() {
+        position = duration
+        positionDirty = true
+        pause()
+    }
+
+    private func stopForExpiredSleepTimer() -> Bool {
+        guard let sleepDeadline, sleepDeadline <= Date() else { return false }
+        setSleepTimer(minutes: nil)
+        pause()
+        return true
+    }
+
+    private func cancelAutoplaySelection() {
+        autoplayTicket = nil
+        autoplayTask?.cancel()
+        autoplayTask = nil
+    }
+
+    private func selectAutoplay(after seed: Track, endID: UUID, catalog: LibraryCatalog) {
+        let excluded = catalog.hiddenTrackIDs.union(skippedForAutoplay).union(recentForAutoplay).union(
+            unavailableTrackIDs)
+        cancelAutoplaySelection()
+        let ticket = UUID()
+        autoplayTicket = ticket
+        let ranking = Task.detached(priority: .userInitiated) {
+            try catalog.listeningLibrary.autoplayCandidates(after: seed, excluding: excluded)
+        }
+        autoplayTask = Task { [weak self] in
+            let songs = try? await withTaskCancellationHandler(
+                operation: { try await ranking.value }, onCancel: { ranking.cancel() })
+            guard !Task.isCancelled, let self, self.autoplayTicket == ticket else { return }
+            self.autoplayTicket = nil
+            self.autoplayTask = nil
+            guard self.isCurrentEnd(endID), !self.stopForExpiredSleepTimer() else { return }
+            // A manual enqueue or repeat change while evaluating wins over every recommendation.
+            if self.queue.advanceAfterEnd() != nil {
+                self.checkpointQueueChange(loadPlaying: true)
+                return
+            }
+            if self.autoplayEnabled, !self.autoplaySuspended, let current = self.autoplayCatalog?(),
+                let song = songs?.lazy.compactMap({ candidate in
+                    current.tracks.first { $0.id == candidate.id }
+                }).first(where: {
+                    !current.hiddenTrackIDs.contains($0.id) && !self.skippedForAutoplay.contains($0.id)
+                        && !self.unavailableTrackIDs.contains($0.id) && self.resolveURL?($0) != nil
+                }),
+                self.queue.continueWithAutoplay(song)
+            {
+                self.checkpointQueueChange(loadPlaying: true)
+            } else {
+                self.stopAtEnd()
+            }
         }
     }
 
     func interruptionBegan() {
+        cancelAutoplaySelection()
+        suspendListeningInterval()
         intent.interruptionBegan()
         player.pause()
         sessionActive = false

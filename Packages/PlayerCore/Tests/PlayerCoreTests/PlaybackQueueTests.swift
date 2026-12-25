@@ -73,6 +73,139 @@ private func track(_ title: String) -> Track {
     #expect(queue.entries.count == 1 && queue.currentEntryID == occurrence && !queue.isShuffled)
 }
 
+private struct ShuffleTestRandom: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state
+    }
+}
+
+@Test func freshShuffleReducesRecentStartsAcrossSeededCycles() {
+    let songs = (0..<100).map { track("Song \($0)") }
+    let source = songs.map { QueueEntry($0) }
+    let recent = songs.prefix(20).map(\.id)
+    let recentSet = Set(recent)
+    func recentStarts(_ mode: ShuffleMode) -> Int {
+        let policy = ShufflePolicy(mode: mode, recentTrackIDs: recent)
+        var random = ShuffleTestRandom(state: 2026)
+        var count = 0
+        for _ in 0..<512 {
+            var arranged = source[...]
+            policy.shuffle(&arranged, using: &random)
+            count += arranged.prefix(5).filter { recentSet.contains($0.track.id) }.count
+        }
+        return count
+    }
+    let standard = recentStarts(.standard)
+    let fresh = recentStarts(.fresh)
+    print("Recent occurrences in the first five (512 cycles): Standard \(standard)/2560; Fresh \(fresh)/2560.")
+    #expect(fresh > 0 && fresh * 2 < standard)
+}
+
+@Test func shuffleUsesOnlyBoundedRecentStartsAndPreservesLargeDuplicateCollections() {
+    let songs = (0..<40).map { track("Song \($0)") }
+    let source = (0..<10_000).map { QueueEntry(songs[$0 % songs.count]) }
+    func arranged(_ policy: ShufflePolicy) -> [UUID] {
+        var random = ShuffleTestRandom(state: 11)
+        var entries = source[...]
+        policy.shuffle(&entries, using: &random)
+        return entries.map(\.id)
+    }
+    let standard = arranged(.standard)
+    let expired = Array(repeating: UUID(), count: ShufflePolicy.historyWindow) + songs.map(\.id)
+    #expect(arranged(ShufflePolicy(mode: .fresh, recentTrackIDs: expired)) == standard)
+    #expect(arranged(ShufflePolicy(mode: .fresh)) == standard)
+    let policy = ShufflePolicy(mode: .fresh, recentTrackIDs: [songs[0].id, songs[1].id])
+    let fresh = arranged(policy)
+    #expect(fresh == arranged(policy))
+    #expect(fresh.count == source.count && Set(fresh) == Set(source.map(\.id)))
+}
+
+@Test func freshCycleContinuesFromSavedOccurrenceThroughEditsAndRepeat() throws {
+    let a = track("A")
+    let b = track("B")
+    let c = track("C")
+    let d = track("D")
+    let policy = ShufflePolicy(mode: .fresh, recentTrackIDs: [b.id])
+    var queue = PlaybackQueue()
+    queue.cycleRepeatMode()
+    queue.startCollection([a, b, a, c], shuffled: true, policy: policy)
+    queue.enqueue([d, a], at: .next)
+    queue.enqueue([b], at: .last)
+    // Removing an occurrence does not drop other copies of that song or change the relative order.
+    let removed = try #require(queue.entries.last).id
+    queue.removeEntry(removed)
+    let cycle = queue.entries.map(\.id)
+    #expect(Set(cycle).count == 6 && queue.tracks.filter { $0.id == a.id }.count == 3)
+    #expect(queue.currentEntryID == cycle[0])
+    _ = queue.advanceAfterEnd()
+    #expect(queue.currentEntryID == cycle[1])
+
+    // A paused app reloads the saved cursor/order, not a new shuffle based on today's history.
+    let encoded = try JSONEncoder().encode(PlaybackBookmark(queue: queue, position: 13))
+    let restored = try JSONDecoder().decode(PlaybackBookmark.self, from: encoded).restore(using: [a, b, c, d])
+    var resumed = restored.queue
+    #expect(restored.position == 13 && resumed.currentEntryID == cycle[1] && resumed.entries == queue.entries)
+    for id in cycle.dropFirst(2) {
+        _ = resumed.advanceAfterEnd()
+        #expect(resumed.currentEntryID == id)
+    }
+    _ = resumed.advanceAfterEnd()
+    #expect(resumed.currentEntryID == cycle[0] && resumed.entries == queue.entries)
+    resumed.cycleRepeatMode()
+    _ = resumed.advanceAfterEnd()
+    #expect(resumed.currentEntryID == cycle[0])  // Repeat One replays the occurrence intentionally.
+    _ = resumed.next()
+    #expect(resumed.currentEntryID == cycle[1])  // Explicit Next ignores Repeat One.
+    _ = resumed.selectEntry(cycle[4])
+    resumed.cycleRepeatMode()  // Off
+    _ = resumed.advanceAfterEnd()
+    #expect(resumed.currentEntryID == cycle[5] && resumed.advanceAfterEnd() == nil)
+
+    let beforeRemoval = resumed.entries
+    resumed.reconcile(with: [a, c, d])
+    #expect(resumed.entries == beforeRemoval.filter { $0.track.id != b.id })
+    let afterRemoval = resumed.entries
+    resumed.move(fromOffsets: IndexSet(integer: 0), toOffset: afterRemoval.count)
+    #expect(!resumed.isShuffled && resumed.entries == Array(afterRemoval.dropFirst()) + [afterRemoval[0]])
+}
+
+@Test func shuffleExclusionsDoNotRewriteExplicitQueuesOrStartAnEmptySelection() {
+    let a = track("A")
+    let b = track("B")
+    let hidden = track("Hidden")
+    let policy = ShufflePolicy(mode: .fresh, recentTrackIDs: [b.id], hiddenTrackIDs: [hidden.id])
+    var queue = PlaybackQueue()
+    queue.startCollection([a, hidden, b], shuffled: true, policy: policy)
+    #expect(Set(queue.tracks.map(\.id)) == [a.id, b.id])
+    let current = queue.currentEntryID
+    let prior = queue.entries
+    #expect(queue.startCollection([hidden, hidden], shuffled: true, policy: policy) == nil)
+    #expect(queue.currentEntryID == current && queue.entries == prior)
+    #expect(queue.replace(with: [hidden, a, hidden, b], startingAt: hidden.id, policy: policy) == hidden)
+    queue.toggleShuffle(policy: policy)
+    #expect(queue.tracks == [hidden, a, b])
+    #expect(queue.startCollection([hidden, hidden], shuffled: false, policy: policy) == hidden)
+    queue.enqueue([b], at: .last)
+    let explicit = queue.entries
+    queue.toggleShuffle(policy: policy)
+    #expect(queue.currentEntryID == explicit[0].id && Set(queue.entries.map(\.id)) == Set(explicit.map(\.id)))
+    queue.toggleShuffle()
+    #expect(queue.entries == explicit)
+}
+
+@Test func shuffleStyleDefaultsToStandardAndPersists() throws {
+    let name = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    #expect(ShuffleMode.load(from: defaults) == .standard)
+    ShuffleMode.fresh.save(to: defaults)
+    #expect(ShuffleMode.load(from: defaults) == .fresh)
+    defaults.set("unknown", forKey: "shuffleMode")
+    #expect(ShuffleMode.load(from: defaults) == .standard)
+}
+
 @Test func emptyAndMissingSelectionAreSafe() {
     var queue = PlaybackQueue()
     #expect(queue.current == nil)
@@ -563,4 +696,106 @@ func enqueueIntoAnEmptyQueueSelectsOnlyTheFirstOccurrence(_ placement: QueuePlac
     try valid.write(to: progress)
     #expect(throws: (any Error).self) { try store.saveQueue(queue, position: 0) }
     #expect(try Data(contentsOf: progress) == valid)
+}
+
+@Test func clearQueueKeepsTheExactCurrentOccurrencePositionAndRepeatSetting() throws {
+    let first = track("First")
+    let second = track("Second")
+    var queue = PlaybackQueue()
+    queue.startCollection([first, second, first, second], shuffled: false)
+    let current = queue.entries[2]
+    queue.selectEntry(current.id)
+    queue.toggleShuffle()
+    queue.cycleRepeatMode()
+    #expect(queue.upcomingDuration == second.duration)
+    let confirmed = queue
+    let cleared = queue.clearKeepingCurrent(ifMatching: confirmed)
+    #expect(cleared)
+    #expect(queue.entries == [current] && queue.currentIndex == 0 && queue.repeatMode == .all)
+    #expect(queue.upcomingDuration == 0 && !queue.isShuffled)
+    let bookmark = PlaybackBookmark(queue: queue, position: 31)
+    let restored = try bookmark.restore(using: [first, second])
+    #expect(restored.position == 31 && restored.queue.entries == [current])
+    let single = queue.clearKeepingCurrent(ifMatching: restored.queue)
+    #expect(single)
+}
+
+@Test func queueDurationsCountOccurrencesAndClearRejectsAnInterveningSelectionOrEdit() {
+    let a = track("A")
+    let b = track("B")
+    var queue = PlaybackQueue()
+    #expect(queue.upcomingDuration == 0)
+    queue.startCollection([a, b, b], shuffled: false)
+    #expect(queue.upcomingDuration == b.duration * 2)
+    let confirmed = queue
+    queue.next()
+    let afterNext = queue.clearKeepingCurrent(ifMatching: confirmed)
+    #expect(!afterNext && queue.entries == confirmed.entries)
+    queue.previous()
+    queue.enqueue(a)
+    let afterAppend = queue.clearKeepingCurrent(ifMatching: confirmed)
+    #expect(!afterAppend && queue.entries.count == 4)
+    queue.removeEntry(queue.entries[3].id)
+    queue.move(fromOffsets: IndexSet(integer: 1), toOffset: 3)
+    // Even a reorder of identical track IDs changes the occurrences the user reviewed.
+    let afterReorder = queue.clearKeepingCurrent(ifMatching: confirmed)
+    #expect(!afterReorder && queue.entries.count == 3)
+}
+
+@Test func naturalAutoplayNeverGrowsTheQueueOrOverridesManualOccurrencesOrRepeat() throws {
+    let manual = [track("A"), track("B"), track("C")]
+    let suggestions = [track("First suggestion"), track("Second suggestion")]
+    var queue = PlaybackQueue()
+    queue.startCollection(manual, shuffled: false)
+    let manualIDs = queue.entries.map(\.id)
+    #expect(queue.continueWithAutoplay(suggestions[0]) == false)
+    _ = queue.selectEntry(manualIDs[2])
+    queue.cycleRepeatMode()
+    #expect(queue.continueWithAutoplay(suggestions[0]) == false)
+    queue.cycleRepeatMode()
+    #expect(queue.continueWithAutoplay(suggestions[0]) == false)
+    queue.cycleRepeatMode()
+    #expect(queue.continueWithAutoplay(suggestions[0]) == true)
+    #expect(queue.entries.last?.isAutoplay == true)
+    #expect(queue.current == suggestions[0])
+    #expect(queue.continueWithAutoplay(suggestions[0]) == false)
+    for i in 0..<120 {
+        #expect(queue.continueWithAutoplay(suggestions[(i + 1) % 2]) == true)
+        #expect(queue.entries.count == manual.count + 1)
+    }
+    let deliberate = track("Queued manually")
+    queue.enqueue([deliberate], at: .next)
+    #expect(queue.continueWithAutoplay(suggestions[1]) == false)
+    #expect(queue.advanceAfterEnd() == deliberate)
+    #expect(queue.continueWithAutoplay(suggestions[1]) == true)
+    #expect(Array(queue.entries.prefix(3).map(\.id)) == manualIDs)
+    #expect(queue.entries[3].track == deliberate && !queue.entries[3].isAutoplay)
+    queue.reconcile(with: manual + suggestions + [deliberate])
+    let data = try JSONEncoder().encode(PlaybackBookmark(queue: queue, position: 5))
+    let restored = try JSONDecoder().decode(PlaybackBookmark.self, from: data).restore(
+        using: manual + suggestions + [deliberate])
+    #expect(restored.queue.entries == queue.entries && restored.position == 5)
+}
+
+@Test func clearQueueSuspensionPersistsUntilExplicitResumeOrNewCollection() throws {
+    let first = track("First")
+    let next = track("Next")
+    var queue = PlaybackQueue()
+    queue.startCollection([first], shuffled: false)
+    let confirmed = queue
+    let step0 = queue.clearKeepingCurrent(ifMatching: confirmed)
+    #expect(step0)
+    let data = try JSONEncoder().encode(PlaybackBookmark(queue: queue, position: 2))
+    queue = try JSONDecoder().decode(PlaybackBookmark.self, from: data).restore(using: [first, next]).queue
+    #expect(queue.autoplaySuspended)
+    let step1 = !queue.continueWithAutoplay(next)
+    #expect(step1)
+    queue.resumeAutoplay()
+    let step2 = queue.continueWithAutoplay(next)
+    #expect(step2)
+    let another = queue
+    let step3 = queue.clearKeepingCurrent(ifMatching: another)
+    #expect(step3)
+    queue.startCollection([first], shuffled: false)
+    #expect(!queue.autoplaySuspended)
 }

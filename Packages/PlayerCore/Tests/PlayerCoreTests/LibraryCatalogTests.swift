@@ -3,10 +3,12 @@ import Testing
 
 @testable import PlayerCore
 
-private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
+private func fixture(_ title: String = "Song", hash: String? = nil, artist: String = "Artist", album: String = "Album")
+    -> Track
+{
     let id = UUID()
     return Track(
-        id: id, fileName: "\(id).wav", title: title, artist: "Artist", album: "Album",
+        id: id, fileName: "\(id).wav", title: title, artist: artist, album: album,
         duration: 5, format: "WAV", byteCount: 4, contentHash: hash)
 }
 
@@ -594,7 +596,7 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     _ = try reading()  // Slashes in titles and artists are ordinary text, not paths.
     #expect(throws: BackupError.checksum) { try reading(digest: String(repeating: "b", count: 64)) }
     #expect(throws: BackupError.checksum) { try reading(digest: "bad-digest") }
-    for version in [0, 2] {
+    for version in [0, 3] {
         let unknown = try JSONEncoder().encode(["version": version])
         #expect(throws: BackupError.version) { try LibraryBackup(reading: unknown) { _ in backupChecksum } }
     }
@@ -773,4 +775,350 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     #expect(throws: BackupError.tooLarge) {
         try LibraryBackup(catalog: longLabels, songOrder: .title, fingerprint: recordedDigest)
     }
+}
+
+@Test func pinsPersistOrderAndGroupIdentityWithoutChangingFavoritesOrPlaylists() throws {
+    let a = fixture("One")
+    let b = fixture("Two")
+    var catalog = LibraryCatalog()
+    try catalog.insert(a)
+    try catalog.insert(b)
+    try catalog.createPlaylist(named: "Listening")
+    let playlistID = try #require(catalog.playlists.first?.id)
+    try catalog.addTrack(a.id, to: playlistID)
+    try catalog.setPinned(true, target: .song(a.id))
+    try catalog.setPinned(true, target: .album(a.id))
+    try catalog.setPinned(true, target: .album(b.id))
+    try catalog.setPinned(true, target: .artist(b.id))
+    try catalog.setPinned(true, target: .artist(a.id))
+    try catalog.setPinned(true, target: .playlist(playlistID))
+    try catalog.setPinned(true, target: .favorites)
+    try catalog.setPinned(true, target: .recent)
+    #expect(catalog.pins.count == 6)
+    #expect(catalog.isPinned(.album(b.id)))
+    #expect(catalog.isPinned(.artist(a.id)))
+    #expect(catalog.favoriteIDs.isEmpty)
+    #expect(catalog.playlists.first?.trackIDs == [a.id])
+    #expect(catalog.history.isEmpty)
+    let ids = catalog.pins.map(\.id)
+    catalog.movePins(fromOffsets: IndexSet(integer: 0), toOffset: ids.count)
+    #expect(catalog.pins.map(\.id) == Array(ids.dropFirst()) + [ids[0]])
+    catalog.movePins(fromOffsets: IndexSet(integer: 99), toOffset: 0)
+    #expect(catalog.pins.last?.id == ids[0])
+    try catalog.renamePlaylist(playlistID, to: "Renamed")
+    #expect(catalog.isPinned(.playlist(playlistID)))
+    #expect(try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(catalog)) == catalog)
+    try catalog.setPinned(false, target: .album(b.id))
+    #expect(!catalog.isPinned(.album(a.id)))
+    #expect(throws: CatalogError.notFound) { try catalog.setPinned(true, target: .song(UUID())) }
+}
+
+@Test func pinAnchorsFollowMetadataAndReanchorAfterDeletion() throws {
+    let a = fixture("One", artist: "First")
+    let b = fixture("Two", artist: "Second")
+    let c = fixture("Three", artist: "First")
+    var catalog = LibraryCatalog()
+    for track in [a, b, c] { try catalog.insert(track) }
+    try catalog.setPinned(true, target: .album(a.id))
+    try catalog.setPinned(true, target: .album(b.id))
+    try catalog.setPinned(true, target: .artist(a.id))
+    try catalog.setPinned(true, target: .song(a.id))
+    let albumID = try #require(catalog.pins.first?.id)
+    let artistID = catalog.pins[2].id
+    catalog.applyAlbumTags([
+        a.id: AlbumTags(artist: "Compilation"),
+        b.id: AlbumTags(artist: "Compilation"),
+        c.id: AlbumTags(artist: "Compilation"),
+    ])
+    #expect(catalog.pins.count == 3)
+    #expect(catalog.pins.first?.id == albumID)
+    #expect(catalog.isPinned(.album(c.id)))
+    try catalog.remove(a.id)
+    #expect(catalog.pins.map(\.id) == [albumID, artistID])
+    #expect(catalog.pins.map(\.target) == [.album(b.id), .artist(c.id)])
+    try catalog.remove(b.id)
+    #expect(catalog.pins.first?.target == .album(c.id))
+    try catalog.remove(c.id)
+    #expect(catalog.pins.isEmpty)
+}
+
+@Test func pinsRejectMalformedReferencesAndSurviveOldCatalogs() throws {
+    let track = fixture()
+    var catalog = LibraryCatalog()
+    try catalog.insert(track)
+    try catalog.createPlaylist(named: "Saved")
+    let playlist = try #require(catalog.playlists.first)
+    try catalog.setPinned(true, target: .song(track.id))
+    try catalog.setPinned(true, target: .playlist(playlist.id))
+    try catalog.setPinned(true, target: .recent)
+    catalog.restoreOrganization(playlists: [], favorites: [], order: .title)
+    #expect(catalog.pins.map(\.target) == [.song(track.id), .recent])
+    let legacy = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode([track]))
+    #expect(legacy.pins.isEmpty)
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(catalog)) as? [String: Any])
+    json.removeValue(forKey: "pins")
+    #expect(
+        try JSONDecoder().decode(LibraryCatalog.self, from: JSONSerialization.data(withJSONObject: json)).pins.isEmpty)
+    let valid = try #require(catalog.pins.first)
+    for invalid in [
+        [valid, valid],
+        [valid, LibraryPin(id: UUID(), target: valid.target)],
+        [LibraryPin(id: UUID(), target: .album(UUID()))],
+        [LibraryPin(id: UUID(), target: .playlist(playlist.id))],
+    ] {
+        json["pins"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(invalid))
+        let data = try JSONSerialization.data(withJSONObject: json)
+        #expect(throws: CatalogError.invalidIndex) { try JSONDecoder().decode(LibraryCatalog.self, from: data) }
+    }
+}
+
+@Test func largePinCatalogRoundTripsWithoutArbitraryPinLimit() throws {
+    let tracks = (0..<10_000).map { fixture("Synthetic \($0)") }
+    let catalog = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(tracks))
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(catalog)) as? [String: Any])
+    let pins = tracks.map { LibraryPin(id: UUID(), target: .song($0.id)) }
+    json["pins"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(pins))
+    var restored = try JSONDecoder().decode(LibraryCatalog.self, from: JSONSerialization.data(withJSONObject: json))
+    #expect(restored.pins == pins)
+    let removed = Set(tracks.prefix(100).map(\.id))
+    #expect(restored.removeTracks(removed).count == 100)
+    #expect(restored.pins.count == 9_900)
+    #expect(restored.pins.first == pins[100])
+}
+
+@Test func folderMovesReorderSiblingsAndPromoteContentsWithoutChangingPlaybackReferences() throws {
+    var catalog = LibraryCatalog()
+    let song = fixture()
+    try catalog.insert(song)
+    let first = try catalog.createFolder(named: "First")
+    let group = try catalog.createFolder(named: "Group")
+    let child = try catalog.createFolder(named: "Child", in: group)
+    let nested = try catalog.createFolder(named: "Nested", in: child)
+    let last = try catalog.createFolder(named: "Last")
+    try catalog.createPlaylist(named: "Day", in: group)
+    let day = try #require(catalog.playlists.first?.id)
+    try catalog.createPlaylist(named: "Night")
+    let night = try #require(catalog.playlists.last?.id)
+    try catalog.movePlaylist(night, toFolder: child)
+    for id in [day, night] { try catalog.addTrack(song.id, to: id) }
+    try catalog.setPinned(true, target: .playlist(day))
+    try catalog.toggleFavorite(song.id)
+    catalog.recordPlay(song.id)
+    let original = catalog
+
+    #expect(throws: PlaylistFolderError.duplicateName) { try catalog.renameFolder(group, to: " FIRST ") }
+    #expect(throws: PlaylistFolderError.invalidName) { try catalog.createFolder(named: "Bad\nname") }
+    #expect(throws: CatalogError.notFound) { try catalog.createFolder(named: "No parent", in: UUID()) }
+    #expect(throws: PlaylistFolderError.invalidMove) { try catalog.moveFolder(group, into: nested) }
+    #expect(throws: PlaylistFolderError.invalidMove) { try catalog.moveFolder(group, into: group) }
+    #expect(throws: CatalogError.notFound) { try catalog.moveFolder(child, into: UUID()) }
+    #expect(throws: CatalogError.notFound) { try catalog.movePlaylist(day, toFolder: UUID()) }
+    #expect(throws: CatalogError.notFound) { try catalog.createPlaylist(named: "No parent", in: UUID()) }
+    catalog.reorderFolders(in: nil, fromOffsets: IndexSet(integer: 99), toOffset: 0)
+    #expect(catalog == original)
+
+    try catalog.renameFolder(group, to: " Weekends ")
+    #expect(catalog.folders.first { $0.id == group }?.name == "Weekends")
+    try catalog.moveFolder(group, into: first)
+    #expect(catalog.folders(in: first).map(\.id) == [group])
+    #expect(catalog.excludedFolderDestinations(for: first) == [first, group, child, nested])
+    try catalog.moveFolder(group, into: nil)
+    #expect(catalog.folders(in: nil).map(\.id) == [first, last, group])
+    catalog.reorderFolders(in: nil, fromOffsets: IndexSet(integer: 2), toOffset: 1)
+    #expect(catalog.folders(in: nil).map(\.id) == [first, group, last])
+    try catalog.deleteFolder(child)
+    #expect(catalog.folders(in: group).map(\.id) == [nested])
+    #expect(catalog.playlists.map(\.folderID) == [group, group])
+    try catalog.movePlaylist(night, toFolder: nested)
+    try catalog.deleteFolder(group)
+    #expect(catalog.folders(in: nil).map(\.id) == [first, nested, last])
+    #expect(catalog.playlists.map(\.folderID) == [nil, nested])
+    try catalog.movePlaylist(night, toFolder: nil)
+    #expect(catalog.playlists.map(\.id) == [day, night] && catalog.playlists.allSatisfy { $0.folderID == nil })
+    #expect(catalog.playlists.map(\.trackIDs) == [[song.id], [song.id]])
+    #expect(catalog.tracks == original.tracks && catalog.pins == original.pins)
+    #expect(catalog.favoriteIDs == original.favoriteIDs && catalog.history == original.history)
+    #expect(try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(catalog)) == catalog)
+}
+
+@Test func folderCatalogMigratesFlatPlaylistsAndRejectsConflictingIDsCyclesAndDanglingReferences() throws {
+    var old = LibraryCatalog()
+    try old.createPlaylist(named: "Existing")
+    let playlist = try #require(old.playlists.first)
+    try old.setPinned(true, target: .playlist(playlist.id))
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+    json.removeValue(forKey: "folders")
+    func reading(_ folders: [[String: String]]? = nil, playlistFolder: UUID? = nil) throws -> LibraryCatalog {
+        var copy = json
+        copy["folders"] = folders
+        if let playlistFolder {
+            copy["playlists"] =
+                [
+                    [
+                        "id": playlist.id.uuidString, "name": playlist.name, "trackIDs": [],
+                        "folderID": playlistFolder.uuidString,
+                    ]
+                ] as [[String: Any]]
+        }
+        return try JSONDecoder().decode(LibraryCatalog.self, from: JSONSerialization.data(withJSONObject: copy))
+    }
+    #expect(try reading() == old)
+    let a = UUID()
+    let b = UUID()
+    let top = ["id": a.uuidString, "name": "Top"]
+    let below = ["id": b.uuidString, "name": "Below", "parentID": a.uuidString]
+    #expect(try reading([below, top], playlistFolder: b).playlists.first?.folderID == b)
+    let invalids = [
+        [top, top], [top, ["id": b.uuidString, "name": "tOP"]], [top, ["id": b.uuidString, "name": "\n"]],
+        [top.merging(["parentID": a.uuidString]) { _, new in new }], [below],
+        [below, top.merging(["parentID": b.uuidString]) { _, new in new }],
+        [["id": playlist.id.uuidString, "name": "Playlist ID collision"]],
+    ]
+    for folders in invalids {
+        #expect(throws: CatalogError.invalidIndex) { try reading(folders) }
+    }
+    #expect(throws: CatalogError.invalidIndex) { try reading([], playlistFolder: a) }
+}
+
+@Test func folderHierarchyValidationUsesNoRecursionForDeepParentChains() {
+    var folders: [PlaylistFolder] = []
+    for i in 0..<2_000 {
+        folders.append(PlaylistFolder(id: UUID(), name: "Folder \(i)", parentID: folders.last?.id))
+    }
+    #expect(PlaylistFolder.isValidHierarchy(Array(folders.reversed()), playlists: []))
+    let root = folders[0]
+    folders[0] = PlaylistFolder(id: root.id, name: root.name, parentID: folders.last?.id)
+    #expect(!PlaylistFolder.isValidHierarchy(folders, playlists: []))
+}
+
+@Test func folderBackupsRoundTripAndV1RestoresExplicitlyReplaceFoldersWithFlatOrganization() throws {
+    let song = fixture(hash: String(repeating: "7", count: 64))
+    var source = LibraryCatalog()
+    try source.insert(song)
+    try source.createPlaylist(named: "Travel")
+    let playlist = try #require(source.playlists.first?.id)
+    try source.addTrack(song.id, to: playlist)
+    func backup(_ catalog: LibraryCatalog, version: Int) throws -> LibraryBackup {
+        let backup = try LibraryBackup(catalog: catalog, songOrder: .album, fingerprint: recordedDigest)
+        let data = try backup.encoded { _ in backupChecksum }
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["version"] as? Int == version)
+        return try LibraryBackup(reading: data) { _ in backupChecksum }
+    }
+    let v1 = try backup(source, version: 1)
+    let root = try source.createFolder(named: "Trips")
+    let leaf = try source.createFolder(named: "Summer", in: root)
+    try source.movePlaylist(playlist, toFolder: leaf)
+    let v2 = try backup(source, version: 2)
+    let newSong = fixture("Reimport", hash: song.contentHash)
+    var fresh = LibraryCatalog()
+    try fresh.insert(newSong)
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let storage = try LibraryStorage(at: directory)
+    let preview = try v2.preview(in: fresh, fingerprint: recordedDigest)
+    #expect(preview.folderCount == 2 && preview.missing.isEmpty)
+    var restored = try preview.restore(replacing: fresh, in: storage)
+    #expect(restored.folders == source.folders && restored.playlists.first?.folderID == leaf)
+    #expect(restored.playlists.first?.trackIDs == [newSong.id] && restored.tracks == [newSong])
+    #expect(try storage.load() == restored)
+    try restored.setPinned(true, target: .playlist(playlist))
+    let pins = restored.pins
+    let older = try v1.preview(in: restored, fingerprint: recordedDigest)
+    #expect(older.folderCount == 0)
+    var changed = restored
+    try changed.renameFolder(root, to: "Changed since preview")
+    #expect(throws: BackupError.stale) { try older.restore(replacing: changed, in: storage) }
+    let flat = try older.restore(replacing: restored, in: storage)
+    #expect(flat.folders.isEmpty && flat.playlists.first?.folderID == nil)
+    #expect(flat.playlists.first?.trackIDs == [newSong.id] && flat.pins == pins)
+}
+
+@Test func strictBackupVersionsRejectFolderSchemaSmugglingAndInvalidHierarchy() throws {
+    let folderID = UUID().uuidString
+    let list = ["id": UUID().uuidString, "name": "List", "trackIDs": [], "folderID": folderID] as [String: Any]
+    let folder = ["id": folderID, "name": "Folder"]
+    let base: [String: Any] = ["songs": [], "playlists": [list], "favorites": [], "songOrder": "Title"]
+    func read(_ version: Int, folders: Any?) throws -> LibraryBackup {
+        var manifest = base
+        manifest["folders"] = folders
+        let bytes = try JSONSerialization.data(withJSONObject: manifest)
+        let envelope: [String: Any] = [
+            "version": version, "sha256": backupChecksum, "manifest": bytes.base64EncodedString(),
+        ]
+        return try LibraryBackup(reading: JSONSerialization.data(withJSONObject: envelope)) { _ in backupChecksum }
+    }
+    _ = try read(2, folders: [folder])
+    #expect(throws: BackupError.invalid) { try read(1, folders: [folder]) }
+    #expect(throws: BackupError.invalid) { try read(1, folders: nil) }
+    #expect(throws: BackupError.invalid) { try read(2, folders: nil) }
+    #expect(throws: BackupError.invalid) { try read(2, folders: []) }
+    #expect(throws: BackupError.invalid) { try read(2, folders: [folder, folder]) }
+    #expect(throws: BackupError.invalid) {
+        try read(2, folders: [folder.merging(["parentID": folderID]) { _, n in n }])
+    }
+    #expect(throws: BackupError.invalid) {
+        try read(2, folders: [folder.merging(["path": "unexpected"]) { _, n in n }])
+    }
+    #expect(throws: BackupError.tooLarge) { try read(2, folders: Array(repeating: folder, count: 10_001)) }
+}
+
+@Test func skippingAutomaticPlayIsReversibleAndIndependentOfManualLibraryOrganization() throws {
+    var catalog = LibraryCatalog()
+    let a = fixture("A")
+    let b = fixture("B")
+    for track in [a, b] { try catalog.insert(track) }
+    try catalog.toggleFavorite(a.id)
+    try catalog.createPlaylist(named: "Both", adding: [a.id, b.id])
+    try catalog.setHidden(true, trackID: a.id)
+    try catalog.setHidden(true, trackID: a.id)
+    #expect(catalog.hiddenTrackIDs == [a.id] && catalog.favoriteIDs == [a.id])
+    #expect(catalog.tracks == [a, b] && catalog.playlists[0].trackIDs == [a.id, b.id])
+    var queue = PlaybackQueue()
+    #expect(queue.replace(with: catalog.tracks, startingAt: a.id) == a)
+    let selected = queue.currentEntryID
+    let entries = queue.entries
+    let persisted = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(catalog))
+    #expect(persisted.hiddenTrackIDs == [a.id])
+    catalog.restoreOrganization(playlists: [], favorites: [], order: .album)
+    #expect(catalog.hiddenTrackIDs == [a.id])
+    try catalog.setHidden(false, trackID: a.id)
+    #expect(catalog.hiddenTrackIDs.isEmpty && queue.entries == entries && queue.currentEntryID == selected)
+    try catalog.setHidden(true, trackID: b.id)
+    try catalog.remove(b.id)
+    #expect(catalog.hiddenTrackIDs.isEmpty)
+    #expect(throws: CatalogError.notFound) { try catalog.setHidden(true, trackID: b.id) }
+}
+
+@Test func skipPreferencesMigrateAndRejectMissingTrackReferences() throws {
+    let track = fixture()
+    let legacy = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode([track]))
+    #expect(legacy.hiddenTrackIDs.isEmpty)
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+    json.removeValue(forKey: "hiddenTrackIDs")
+    let oldVersionOne = try JSONSerialization.data(withJSONObject: json)
+    #expect(try JSONDecoder().decode(LibraryCatalog.self, from: oldVersionOne).hiddenTrackIDs.isEmpty)
+    json["hiddenTrackIDs"] = [UUID().uuidString]
+    let invalid = try JSONSerialization.data(withJSONObject: json)
+    #expect(throws: CatalogError.invalidIndex) { try JSONDecoder().decode(LibraryCatalog.self, from: invalid) }
+}
+
+@Test func batchPlaylistAdditionUsesSourceOrderAndIsAtomicForStaleSelections() throws {
+    var catalog = LibraryCatalog()
+    let a = fixture("A")
+    let b = fixture("B")
+    let c = fixture("C")
+    for song in [a, b, c] { try catalog.insert(song) }
+    try catalog.createPlaylist(named: "Manual", adding: [b.id, b.id])
+    let id = try #require(catalog.playlists.first?.id)
+    try catalog.addTracks([c.id, b.id, a.id, c.id], to: id)
+    #expect(catalog.playlists[0].trackIDs == [b.id, c.id, a.id])
+    try catalog.createPlaylist(named: "Empty")
+    let empty = try #require(catalog.playlists.last?.id)
+    let before = catalog
+    #expect(throws: CatalogError.notFound) { try catalog.addTracks([b.id, UUID()], to: empty) }
+    #expect(throws: CatalogError.notFound) { try catalog.addTracks([b.id], to: UUID()) }
+    #expect(throws: CatalogError.notFound) { try catalog.createPlaylist(named: "Not created", adding: [b.id, UUID()]) }
+    #expect(throws: CatalogError.duplicateName) { try catalog.createPlaylist(named: "MANUAL", adding: [a.id]) }
+    #expect(catalog == before)
 }

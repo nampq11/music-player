@@ -11,8 +11,10 @@ public enum QueuePlacement: Sendable {
 public struct QueueEntry: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let track: Track
+    public let isAutoplay: Bool
 
-    init(_ track: Track, id: UUID = UUID()) {
+    init(_ track: Track, id: UUID = UUID(), isAutoplay: Bool = false) {
+        self.isAutoplay = isAutoplay
         self.id = id
         self.track = track
     }
@@ -23,6 +25,7 @@ public struct PlaybackQueue: Sendable {
     public private(set) var entries: [QueueEntry] = []
     public private(set) var currentIndex: Int?
     public private(set) var repeatMode: RepeatMode = .off
+    public private(set) var autoplaySuspended = false
     // The order before shuffling. An empty queue is never shuffled.
     fileprivate var unshuffledOrder: [UUID]?
 
@@ -38,19 +41,27 @@ public struct PlaybackQueue: Sendable {
     /// A collection command replaces the whole queue but never changes the repeat setting.
     /// Shuffle the first occurrence as well; the regular toggle preserves an already selected song.
     @discardableResult
-    public mutating func startCollection(_ tracks: [Track], shuffled: Bool) -> Track? {
-        guard !tracks.isEmpty else { return nil }
-        entries = tracks.map { QueueEntry($0) }
+    public mutating func startCollection(
+        _ tracks: [Track], shuffled: Bool, policy: ShufflePolicy = .standard
+    ) -> Track? {
+        let eligible = shuffled ? policy.eligible(tracks) : tracks
+        guard !eligible.isEmpty else { return nil }
+        autoplaySuspended = false
+        entries = eligible.map { QueueEntry($0) }
         unshuffledOrder = shuffled ? entries.map(\.id) : nil
-        if shuffled { entries.shuffle() }
+        if shuffled { policy.shuffle(&entries[...]) }
         currentIndex = 0
         return current
     }
 
     @discardableResult
-    public mutating func replace(with tracks: [Track], startingAt id: UUID) -> Track? {
+    public mutating func replace(
+        with tracks: [Track], startingAt id: UUID, policy: ShufflePolicy = .standard
+    ) -> Track? {
         let shuffle = isShuffled
-        entries = tracks.map { QueueEntry($0) }
+        let eligible = shuffle ? policy.eligible(tracks, selecting: id) : tracks
+        autoplaySuspended = false
+        entries = eligible.map { QueueEntry($0) }
         guard let index = entries.firstIndex(where: { $0.track.id == id }) else {
             entries = []
             currentIndex = nil
@@ -61,7 +72,7 @@ public struct PlaybackQueue: Sendable {
         if shuffle {
             unshuffledOrder = entries.map(\.id)
             let selected = entries.remove(at: index)
-            entries.shuffle()
+            policy.shuffle(&entries[...])
             entries.insert(selected, at: 0)
             currentIndex = 0
         }
@@ -117,6 +128,25 @@ public struct PlaybackQueue: Sendable {
         repeatMode == .one ? current : next()
     }
 
+    /// Start exactly one recommendation at natural exhaustion; preserve every manual occurrence and its baseline order.
+    @discardableResult
+    public mutating func continueWithAutoplay(_ track: Track) -> Bool {
+        guard !autoplaySuspended, let index = currentIndex, index == entries.count - 1, repeatMode == .off,
+            entries[index].track.id != track.id
+        else { return false }
+        if let index = entries.firstIndex(where: \.isAutoplay) {
+            let previous = entries.remove(at: index)
+            unshuffledOrder?.removeAll { $0 == previous.id }
+        }
+        let entry = QueueEntry(track, isAutoplay: true)
+        entries.append(entry)
+        unshuffledOrder?.append(entry.id)
+        currentIndex = entries.count - 1
+        return true
+    }
+
+    public mutating func resumeAutoplay() { autoplaySuspended = false }
+
     public mutating func cycleRepeatMode() {
         switch repeatMode {
         case .off: repeatMode = .all
@@ -125,7 +155,7 @@ public struct PlaybackQueue: Sendable {
         }
     }
 
-    public mutating func toggleShuffle() {
+    public mutating func toggleShuffle(policy: ShufflePolicy = .standard) {
         if let order = unshuffledOrder {
             let selected = currentEntryID
             let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
@@ -135,7 +165,7 @@ public struct PlaybackQueue: Sendable {
         } else if !entries.isEmpty {
             unshuffledOrder = entries.map(\.id)
             let start = currentIndex.map { $0 + 1 } ?? 0
-            entries[start...].shuffle()
+            policy.shuffle(&entries[start...])
         }
     }
 
@@ -149,12 +179,37 @@ public struct PlaybackQueue: Sendable {
         unshuffledOrder = nil
     }
 
+    /// One pass through the upcoming queue, counting repeated occurrences and not repeat-mode loops.
+    public var upcomingDuration: TimeInterval {
+        guard let currentIndex else { return 0 }
+        return entries[(currentIndex + 1)...].reduce(0) { $0 + $1.track.duration }
+    }
+
+    /// Transport and metadata may update while confirming. Never clear other occurrences than those reviewed.
+    public mutating func clearKeepingCurrent(ifMatching confirmed: PlaybackQueue) -> Bool {
+        guard currentEntryID == confirmed.currentEntryID,
+            entries.elementsEqual(confirmed.entries, by: { $0.id == $1.id })
+        else {
+            return false
+        }
+        autoplaySuspended = !entries.isEmpty
+        if entries.count > 1, let currentIndex {
+            entries = [entries[currentIndex]]
+            self.currentIndex = 0
+            unshuffledOrder = nil
+        }
+        return true
+    }
+
     public mutating func removeEntry(_ id: UUID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         let selected = currentEntryID
         entries.remove(at: index)
         unshuffledOrder?.removeAll { $0 == id }
-        if entries.isEmpty { unshuffledOrder = nil }
+        if entries.isEmpty {
+            unshuffledOrder = nil
+            autoplaySuspended = false
+        }
         if selected == id {
             currentIndex = entries.isEmpty ? nil : min(index, entries.count - 1)
         } else {
@@ -166,10 +221,15 @@ public struct PlaybackQueue: Sendable {
         let catalog = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let start = currentIndex ?? 0
         let next = entries[start...].first { catalog[$0.track.id] != nil }?.id
-        entries = entries.compactMap { entry in catalog[entry.track.id].map { QueueEntry($0, id: entry.id) } }
+        entries = entries.compactMap { entry in
+            catalog[entry.track.id].map { QueueEntry($0, id: entry.id, isAutoplay: entry.isAutoplay) }
+        }
         let available = Set(entries.map(\.id))
         unshuffledOrder?.removeAll { !available.contains($0) }
-        if entries.isEmpty { unshuffledOrder = nil }
+        if entries.isEmpty {
+            unshuffledOrder = nil
+            autoplaySuspended = false
+        }
         restoreSelection(to: next ?? entries.last?.id)
     }
 
@@ -184,6 +244,7 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
     private struct Reference: Codable, Equatable, Sendable {
         let id: UUID
         let trackID: UUID
+        let autoplay: Bool?
     }
 
     // The store refuses a snapshot that declares another version before reading the rest of it.
@@ -196,14 +257,16 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
     private let originalOrder: [UUID]?
     private let repeatMode: RepeatMode
     private let seconds: Double
+    private let autoplaySuspended: Bool?
 
     public init(queue: PlaybackQueue, position: Double, generation: UUID = UUID()) {
         version = Self.currentVersion
         self.generation = generation
-        entries = queue.entries.map { Reference(id: $0.id, trackID: $0.track.id) }
+        entries = queue.entries.map { Reference(id: $0.id, trackID: $0.track.id, autoplay: $0.isAutoplay ? true : nil) }
         selected = queue.currentEntryID
         originalOrder = queue.unshuffledOrder
         repeatMode = queue.repeatMode
+        autoplaySuspended = queue.autoplaySuspended ? true : nil
         seconds = position.isFinite ? max(0, position) : 0
     }
 
@@ -213,17 +276,20 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
         let ids = Set(entries.map(\.id))
         guard version == Self.currentVersion else { throw CatalogError.unknownVersion }
         guard ids.count == entries.count, seconds.isFinite, seconds >= 0,
+            entries.lazy.filter({ $0.autoplay == true }).prefix(2).count <= 1,
             selected.map(ids.contains) ?? entries.isEmpty,
             originalOrder.map({ !$0.isEmpty && $0.count == ids.count && Set($0) == ids }) ?? true
         else { throw CocoaError(.fileReadCorruptFile) }
         let catalog = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let known = entries.compactMap { ref in catalog[ref.trackID].map { QueueEntry($0, id: ref.id) } }
+        let known = entries.compactMap { ref in
+            catalog[ref.trackID].map { QueueEntry($0, id: ref.id, isAutoplay: ref.autoplay == true) }
+        }
         let available = Set(known.map(\.id))
         let index = entries.firstIndex { $0.id == selected } ?? 0
         let current = entries[index...].first { available.contains($0.id) }?.id ?? known.last?.id
         let queue = PlaybackQueue(
             entries: known, selected: current, mode: repeatMode,
-            originalOrder: originalOrder?.filter(available.contains))
+            originalOrder: originalOrder?.filter(available.contains), autoplaySuspended: autoplaySuspended == true)
         let duration = queue.current?.duration ?? 0
         let fallback = current == selected ? min(seconds, duration) : 0
         let position: Double
@@ -253,9 +319,12 @@ public struct PlaybackProgress: Codable, Equatable, Sendable {
 }
 
 extension PlaybackQueue {
-    fileprivate init(entries: [QueueEntry], selected: UUID?, mode: RepeatMode, originalOrder: [UUID]?) {
+    fileprivate init(
+        entries: [QueueEntry], selected: UUID?, mode: RepeatMode, originalOrder: [UUID]?, autoplaySuspended: Bool
+    ) {
         self.entries = entries
         repeatMode = mode
+        self.autoplaySuspended = !entries.isEmpty && autoplaySuspended
         unshuffledOrder = entries.isEmpty ? nil : originalOrder
         restoreSelection(to: selected)
     }

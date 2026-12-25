@@ -154,7 +154,7 @@ enum AudioImport {
                 let title = await text(.commonIdentifierTitle, in: metadata)
                 let artist = await text(.commonIdentifierArtist, in: metadata)
                 let album = await text(.commonIdentifierAlbumName, in: metadata)
-                let albumTags = try? await readAlbumTags(in: asset)
+                let tags = try? await readLibraryTags(in: asset)
                 let descs = (try? await stream.load(.formatDescriptions)) ?? []
                 let asbd = descs.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee }
                 let rate = asbd?.mSampleRate
@@ -172,7 +172,8 @@ enum AudioImport {
                     sampleRate: rate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
                     codec: asbd.map { codecName($0.mFormatID) },
                     channels: channelCount > 0 ? channelCount : nil, bitDepth: bits > 0 ? bits : nil,
-                    contentHash: digest, artworkAvailable: artwork, albumTags: albumTags, replayGain: replayGain)
+                    contentHash: digest, artworkAvailable: artwork, albumTags: tags?.album, replayGain: replayGain,
+                    descriptiveTags: tags?.descriptive, addedAt: Date())
             } catch {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.removeItem(at: artworkURL)
@@ -266,9 +267,33 @@ enum AudioImport {
         return (hash.finalize().map { String(format: "%02x", $0) }.joined(), count)
     }
 
-    static func readAlbumTags(in asset: AVURLAsset) async throws -> AlbumTags {
+    struct LibraryTags: Sendable {
+        let album: AlbumTags
+        let descriptive: DescriptiveTags
+    }
+
+    static func readLibraryTags(in asset: AVURLAsset) async throws -> LibraryTags {
         let items = try await asset.load(.metadata)
-        return await albumTags(in: items)
+        let genre = await descriptiveValue(
+            in: items, ids: [.iTunesMetadataUserGenre, .id3MetadataContentType],
+            parse: DescriptiveTags.genreName)
+        let year = await descriptiveValue(
+            in: items, ids: [.iTunesMetadataReleaseDate, .id3MetadataReleaseTime],
+            parse: DescriptiveTags.year(from:))
+        return await LibraryTags(
+            album: albumTags(in: items), descriptive: DescriptiveTags(genre: genre, releaseYear: year))
+    }
+
+    private static func descriptiveValue<Value>(
+        in items: [AVMetadataItem], ids: [AVMetadataIdentifier],
+        parse: (String) -> Value?
+    ) async -> Value? {
+        for id in ids {
+            for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: id) {
+                if let raw = try? await item.load(.stringValue), let value = parse(raw) { return value }
+            }
+        }
+        return nil
     }
 
     static func albumTags(in items: [AVMetadataItem]) async -> AlbumTags {
@@ -307,9 +332,9 @@ enum AudioImport {
     }
 
     @concurrent
-    static func refreshAlbumTags(for tracks: [Track], storage: LibraryStorage) async throws -> [UUID: AlbumTags] {
+    static func refreshLibraryTags(for tracks: [Track], storage: LibraryStorage) async throws -> [UUID: LibraryTags] {
         try await scanOwnedTags(tracks, storage: storage) { url in
-            try await readAlbumTags(in: LocalAudioAsset.open(url))
+            try await readLibraryTags(in: LocalAudioAsset.open(url))
         }
     }
 
