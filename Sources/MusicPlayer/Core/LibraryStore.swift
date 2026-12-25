@@ -7,8 +7,12 @@ import PlayerCore
 final class LibraryStore {
     private var catalog = LibraryCatalog()
     private let storage: LibraryStorage?
-    private(set) var isImporting = false
+    private var importTask: Task<Void, Never>?
+    private(set) var importReport: ImportReport?
+    private(set) var isCancellingImport = false
+    var isImporting: Bool { importTask != nil }
     private(set) var isRefreshingAlbumTags = false
+    private(set) var isRemovingTracks = false
     var errorMessage: String?
 
     /// Playback checkpoints are stored in the library's container, beside its index.
@@ -51,45 +55,42 @@ final class LibraryStore {
         return storage?.artworkURL(for: track.id)
     }
 
-    func importFiles(_ urls: [URL]) async {
-        guard !isImporting else { return }
+    func importFiles(_ urls: [URL]) {
+        guard !isImporting, !urls.isEmpty else { return }
         guard let storage else {
             errorMessage = "Library storage is unavailable."
             return
         }
-        isImporting = true
-        defer { isImporting = false }
-        var failures: [String] = []
-        for source in urls {
-            do {
-                try Task.checkCancellation()
-                let candidate = try await AudioImport.prepare(source, storage: storage)
-                do {
-                    // Earlier app versions have no digest. Compare only same-size legacy files off the UI actor.
-                    let legacy = tracks.filter { $0.contentHash == nil && $0.byteCount == candidate.byteCount }
-                    let duplicate = await Task.detached(priority: .utility) {
-                        guard let file = storage.audioURL(for: candidate) else { return nil as UUID? }
-                        return legacy.first { track in
-                            guard let old = storage.readableAudioURL(for: track) else { return false }
-                            return FileManager.default.contentsEqual(atPath: old.path, andPath: file.path)
-                        }?.id
-                    }.value
-                    if let duplicate, tracks.contains(where: { $0.id == duplicate }) {
-                        throw CatalogError.duplicateTrack
-                    }
-                    try Task.checkCancellation()
-                    try commit { try $0.insert(candidate) }
-                } catch {
-                    try? storage.discard(candidate)
-                    throw error
-                }
-            } catch is CancellationError {
-                break
-            } catch {
-                failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
+        importReport = ImportReport()
+        importTask = Task {
+            defer {
+                importTask = nil
+                isCancellingImport = false
             }
+            await AudioImport.runBatch(
+                urls, storage: storage,
+                accept: { track in try await commitImportedTrack(track, storage: storage) },
+                update: { importReport = $0 })
         }
-        if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+    }
+
+    func cancelImport() {
+        guard let importTask else { return }
+        isCancellingImport = true
+        importTask.cancel()
+    }
+
+    func dismissImportReport() {
+        if !isImporting { importReport = nil }
+    }
+
+    private func commitImportedTrack(_ candidate: Track, storage: LibraryStorage) async throws {
+        // Earlier app versions have no digest. Read a snapshot off-actor, then reject if any matching legacy
+        // identity still exists; a removal while comparing one duplicate must not hide another duplicate.
+        let matches = try await storage.matchingLegacyTracks(for: candidate, among: tracks)
+        try Task.checkCancellation()
+        if !matches.isEmpty, tracks.contains(where: { matches.contains($0.id) }) { throw CatalogError.duplicateTrack }
+        try commit { try $0.insert(candidate) }
     }
 
     func refreshAlbumTags() async {
@@ -112,17 +113,42 @@ final class LibraryStore {
         }
     }
 
+    func storageUsage(for tracks: [Track]) async throws -> LibraryStorageUsage {
+        guard let storage else { throw CatalogError.invalidIndex }
+        return try await storage.usage(for: tracks)
+    }
+
     func removeTrack(_ trackID: UUID) {
-        guard let track = tracks.first(where: { $0.id == trackID }), let storage else { return }
-        do {
-            try commit { try $0.remove(trackID) }
-        } catch {
-            errorMessage = error.localizedDescription
-            return
+        Task { await removeTracks([trackID]) }
+    }
+
+    /// Once catalog removal succeeds, finish best-effort file cleanup even if the screen is dismissed.
+    @discardableResult
+    func removeTracks(_ ids: Set<UUID>) async -> Bool {
+        guard !isRemovingTracks else {
+            errorMessage = "Wait for the current library removal to finish."
+            return false
         }
-        // Commit references before unlinking: a failed write must never break an existing track.
-        do { try storage.discard(track) } catch {
-            errorMessage = "Removed from the library, but its stored copy could not be fully deleted."
+        guard let storage else {
+            errorMessage = "Library storage is unavailable."
+            return false
+        }
+        do {
+            let committed = try storage.commitRemoval(ids, from: catalog)
+            guard !committed.removed.isEmpty else { return true }
+            isRemovingTracks = true
+            defer { isRemovingTracks = false }
+            // Queue reconciliation observes the new catalog; a crash also restores against this catalog.
+            catalog = committed.catalog
+            let failed = await storage.discardRemovedTracks(committed.removed)
+            if failed > 0 {
+                errorMessage =
+                    "Removed from the library, but stored files for \(failed) song(s) could not be fully deleted."
+            }
+            return true
+        } catch {
+            errorMessage = "No songs were removed. \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -146,6 +172,29 @@ final class LibraryStore {
     }
     func recordPlay(_ trackID: UUID) { edit { $0.recordPlay(trackID) } }
     func clearHistory() { edit { $0.clearHistory() } }
+
+    var songOrder: SongOrder {
+        // The previous app stored this preference in UserDefaults; do not reset it on upgrade.
+        catalog.songOrder ?? UserDefaults.standard.string(forKey: "librarySongOrder").flatMap(SongOrder.init(rawValue:))
+            ?? .title
+    }
+
+    func setSongOrder(_ order: SongOrder) { edit { $0.songOrder = order } }
+
+    func exportBackup() async throws -> Data {
+        guard let storage else { throw CatalogError.invalidIndex }
+        return try await BackupFiles.export(catalog: catalog, order: songOrder, storage: storage)
+    }
+
+    func previewBackup(at url: URL) async throws -> LibraryBackup.Preview {
+        guard let storage else { throw CatalogError.invalidIndex }
+        return try await BackupFiles.preview(url, catalog: catalog, storage: storage)
+    }
+
+    func restore(_ preview: LibraryBackup.Preview) throws {
+        guard let storage else { throw CatalogError.invalidIndex }
+        catalog = try preview.restore(replacing: catalog, in: storage)
+    }
 
     private func edit(_ change: (inout LibraryCatalog) throws -> Void) {
         do { try commit(change) } catch { errorMessage = error.localizedDescription }

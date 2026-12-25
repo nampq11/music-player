@@ -8,12 +8,7 @@ private enum LibrarySection: String, CaseIterable {
     case artists = "Artists"
 }
 
-enum SongOrder: String, CaseIterable {
-    case title = "Title"
-    case artist = "Artist"
-    case album = "Album"
-    case newest = "Recently added"
-
+extension SongOrder {
     func sorted(_ tracks: [Track]) -> [Track] {
         switch self {
         case .album:
@@ -39,7 +34,7 @@ struct LibraryBrowser: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var section = LibrarySection.songs
     @State private var showingSettings = false
-    @AppStorage("librarySongOrder") private var order = SongOrder.title
+    private var order: SongOrder { library.songOrder }
 
     var body: some View {
         Group {
@@ -81,7 +76,7 @@ struct LibraryBrowser: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     if section == .songs && library.tracks.count > 1 {
-                        Picker("Sort songs", selection: $order) {
+                        Picker("Sort songs", selection: Binding(get: { order }, set: library.setSongOrder)) {
                             ForEach(SongOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         Divider()

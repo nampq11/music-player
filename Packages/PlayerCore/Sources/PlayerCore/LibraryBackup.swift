@@ -1,0 +1,306 @@
+import Foundation
+
+public enum BackupError: LocalizedError, Equatable {
+    case invalid, version, checksum, tooLarge, unreadableOriginal, conflictingIdentity, missingOriginals, stale
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalid: "This is not a valid Fermata library backup. Nothing was changed."
+        case .version: "This backup version is not supported. Nothing was changed."
+        case .checksum: "The backup checksum does not match. Choose an intact backup."
+        case .tooLarge: "This backup exceeds the supported size. Nothing was changed."
+        case .unreadableOriginal: "An older song has no saved fingerprint and its local file cannot be read."
+        case .conflictingIdentity:
+            "Some songs have conflicting identities or identical audio bytes. Restore with their original library IDs, or resolve duplicate or mismatched originals and export a new backup. Nothing was changed."
+        case .missingOriginals: "Import the missing original files, then choose this backup again."
+        case .stale: "The library changed after the preview. Choose the backup again before restoring."
+        }
+    }
+}
+
+extension String {
+    var isSHA256Hex: Bool {
+        utf8.count == 64 && utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+}
+
+/// A pathless manifest: display metadata helps locate originals but never establishes identity.
+public struct LibraryBackup: Sendable {
+    public struct Song: Codable, Identifiable, Sendable {
+        public let id: UUID
+        public let title: String
+        public let artist: String
+        public let album: String
+        let byteCount: Int64
+        let sha256: String
+    }
+
+    fileprivate struct Manifest: Codable, Sendable {
+        let songs: [Song]
+        let playlists: [Playlist]
+        let favorites: [UUID]
+        let songOrder: SongOrder
+    }
+
+    fileprivate struct Envelope: Codable {
+        let version: Int
+        let sha256: String
+        let manifest: Data
+    }
+
+    public typealias Fingerprint = (sha256: String, byteCount: Int64)
+    public static let maxFileBytes = 12 * 1024 * 1024
+    private static let maxManifestBytes = 8 * 1024 * 1024
+    fileprivate static let maxSongs = 50_000
+    fileprivate static let maxPlaylists = 10_000
+    private let manifest: Manifest
+
+    public init(catalog: LibraryCatalog, songOrder: SongOrder, fingerprint: (Track) throws -> Fingerprint?) throws {
+        guard catalog.tracks.count <= Self.maxSongs, catalog.playlists.count <= Self.maxPlaylists else {
+            throw BackupError.tooLarge
+        }
+        let songs = try catalog.tracks.map { track in
+            try Task.checkCancellation()
+            let digest: String
+            if let saved = track.contentHash {
+                digest = saved
+            } else {
+                guard let result = try fingerprint(track), result.byteCount == track.byteCount else {
+                    throw BackupError.unreadableOriginal
+                }
+                digest = result.sha256
+            }
+            return Song(
+                id: track.id, title: track.title, artist: track.artist, album: track.album,
+                byteCount: track.byteCount, sha256: digest)
+        }
+        let favorites = songs.compactMap { catalog.favoriteIDs.contains($0.id) ? $0.id : nil }
+        try self.init(Manifest(songs: songs, playlists: catalog.playlists, favorites: favorites, songOrder: songOrder))
+    }
+
+    private init(_ manifest: Manifest) throws {
+        try Self.checkMinimumBudget(manifest)
+        let ids = Set(manifest.songs.map(\.id))
+        let favorites = Set(manifest.favorites)
+        guard
+            ids.count == manifest.songs.count,
+            manifest.songs.allSatisfy({ song in
+                song.byteCount > 0 && song.sha256.isSHA256Hex
+                    && [song.title, song.artist, song.album].allSatisfy { $0.utf8.count <= 16 * 1024 }
+            }),
+            favorites.count == manifest.favorites.count, favorites.isSubset(of: ids),
+            Set(manifest.playlists.map(\.id)).count == manifest.playlists.count,
+            Set(manifest.playlists.map { LibraryCatalog.nameKey($0.name) }).count == manifest.playlists.count,
+            manifest.playlists.allSatisfy({ list in
+                list.name.utf8.count <= 4096 && LibraryCatalog.isValidName(list.name)
+                    && list.hasValidMembership(in: ids)
+            })
+        else { throw BackupError.invalid }
+        // Distinct legacy IDs can refer to identical audio. Their digest must still describe one byte count.
+        var sizeByDigest: [String: Int64] = [:]
+        for song in manifest.songs {
+            if let existing = sizeByDigest[song.sha256], existing != song.byteCount { throw BackupError.invalid }
+            sizeByDigest[song.sha256] = song.byteCount
+        }
+        self.manifest = manifest
+    }
+
+    /// Reject definitely oversized local manifests before JSONEncoder allocates their serialized form.
+    /// This is a lower bound only: field names, commas and additional escaping can increase the exact size.
+    private static func checkMinimumBudget(_ manifest: Manifest) throws {
+        var remaining = maxManifestBytes
+        func charge(_ count: Int, each bytes: Int = 1) throws {
+            guard count <= remaining / bytes else { throw BackupError.tooLarge }
+            remaining -= count * bytes
+        }
+        // A quoted UUID needs 38 bytes, a quoted hexadecimal digest 66. The other nonoptional
+        // song fields need at least six text quote bytes, one digit and two enclosing braces.
+        try charge(manifest.songs.count, each: 38 + 66 + 6 + 1 + 2)
+        try charge(manifest.favorites.count, each: 38)
+        // Quoted playlist ID and name, array brackets and enclosing braces.
+        try charge(manifest.playlists.count, each: 38 + 2 + 2 + 2)
+        for song in manifest.songs {
+            try Task.checkCancellation()
+            try charge(song.title.utf8.count)
+            try charge(song.artist.utf8.count)
+            try charge(song.album.utf8.count)
+        }
+        for playlist in manifest.playlists {
+            try Task.checkCancellation()
+            try charge(playlist.name.utf8.count)
+            try charge(playlist.trackIDs.count, each: 38)
+        }
+    }
+
+    /// The app supplies CryptoKit SHA-256. Check the original bytes, not a re-serialization of JSON.
+    public func encoded(checksum: (Data) -> String) throws -> Data {
+        let bytes = try JSONEncoder().encode(manifest)
+        guard bytes.count <= Self.maxManifestBytes else { throw BackupError.tooLarge }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let encoded = try encoder.encode(Envelope(version: 1, sha256: checksum(bytes), manifest: bytes))
+        guard encoded.count <= Self.maxFileBytes else { throw BackupError.tooLarge }
+        return encoded
+    }
+
+    public init(reading bytes: Data, checksum: (Data) -> String) throws {
+        guard bytes.count <= Self.maxFileBytes else { throw BackupError.tooLarge }
+        do {
+            let sealed = try JSONDecoder().decode(Envelope.self, from: bytes)
+            guard sealed.manifest.count <= Self.maxManifestBytes else { throw BackupError.tooLarge }
+            guard sealed.sha256.isSHA256Hex, checksum(sealed.manifest) == sealed.sha256 else {
+                throw BackupError.checksum
+            }
+            try self.init(JSONDecoder().decode(Manifest.self, from: sealed.manifest))
+        } catch let error as BackupError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw BackupError.invalid
+        }
+    }
+
+    public struct Preview: Sendable {
+        public let songCount: Int
+        public let playlistCount: Int
+        public let favoriteCount: Int
+        public let songOrder: SongOrder
+        public let missing: [Song]
+        fileprivate let baseline: LibraryCatalog
+        fileprivate let restored: LibraryCatalog?
+
+        /// Publish the result only after the existing atomic catalog writer succeeds.
+        public func restore(replacing current: LibraryCatalog, in storage: LibraryStorage) throws -> LibraryCatalog {
+            guard baseline == current else { throw BackupError.stale }
+            guard let restored else { throw BackupError.missingOriginals }
+            try storage.save(restored)
+            return restored
+        }
+    }
+
+    public func preview(in catalog: LibraryCatalog, fingerprint: (Track) throws -> Fingerprint?) throws -> Preview {
+        let expectedIDs = Set(manifest.songs.map(\.id))
+        let expectedHashes = Set(manifest.songs.map(\.sha256))
+        let sizes = Set(manifest.songs.map(\.byteCount))
+        var verified: [UUID: Fingerprint] = [:]
+        var byDigest: [String: [UUID]] = [:]
+        let localIDs = Set(catalog.tracks.map(\.id))
+        for track in catalog.tracks {
+            try Task.checkCancellation()
+            let candidate = track.contentHash.map(expectedHashes.contains) ?? sizes.contains(track.byteCount)
+            guard expectedIDs.contains(track.id) || candidate, let actual = try fingerprint(track) else { continue }
+            guard actual.byteCount == track.byteCount, track.contentHash == nil || track.contentHash == actual.sha256
+            else { throw BackupError.conflictingIdentity }
+            verified[track.id] = actual
+            byDigest[actual.sha256, default: []].append(track.id)
+        }
+        var mapping: [UUID: UUID] = [:]
+        // Reserve every verified same-ID match before considering content-only matches. A later backup
+        // record with that digest must not accidentally claim the same local occurrence.
+        for song in manifest.songs where localIDs.contains(song.id) {
+            try Task.checkCancellation()
+            guard let actual = verified[song.id] else { continue }
+            guard actual == (song.sha256, song.byteCount) else { throw BackupError.conflictingIdentity }
+            mapping[song.id] = song.id
+        }
+        // Each candidate belongs to exactly one verified digest group, so only same-ID matches
+        // need to be excluded before matching the disjoint remaining groups.
+        let reserved = Set(mapping.values)
+        let reimports = Dictionary(grouping: manifest.songs.filter { !localIDs.contains($0.id) }, by: \.sha256)
+        for (digest, songs) in reimports {
+            try Task.checkCancellation()
+            let candidates = (byDigest[digest] ?? []).filter { !reserved.contains($0) }
+            guard !candidates.isEmpty else { continue }
+            // Duplicate legacy originals can only be restored through an unambiguous one-to-one match.
+            // On a fresh installation duplicate detection may make it impossible to recreate old duplicates.
+            guard songs.count == 1, candidates.count == 1, let song = songs.first, let localID = candidates.first
+            else { throw BackupError.conflictingIdentity }
+            if verified[localID]?.byteCount == song.byteCount {
+                mapping[song.id] = localID
+            }
+        }
+        let missing = manifest.songs.filter { mapping[$0.id] == nil }
+        var restored: LibraryCatalog?
+        if missing.isEmpty {
+            let playlists = try manifest.playlists.map { list in
+                let mapped = try list.trackIDs.map { id in
+                    guard let localID = mapping[id] else { throw BackupError.invalid }
+                    return localID
+                }
+                return Playlist(id: list.id, name: list.name, trackIDs: mapped)
+            }
+            var candidate = catalog
+            candidate.restoreOrganization(
+                playlists: playlists, favorites: Set(manifest.favorites.compactMap { mapping[$0] }),
+                order: manifest.songOrder)
+            restored = candidate
+        }
+        return Preview(
+            songCount: manifest.songs.count, playlistCount: manifest.playlists.count,
+            favoriteCount: manifest.favorites.count, songOrder: manifest.songOrder, missing: missing,
+            baseline: catalog, restored: restored)
+    }
+}
+
+// Normal catalog decoding is forward-compatible. This separate, externally supplied format accepts
+// only its declared fields, and checks collection lengths before allocating typed records.
+private struct BackupField: CodingKey, ExpressibleByStringLiteral {
+    let stringValue: String
+    var intValue: Int? { nil }
+    init(stringValue: String) { self.stringValue = stringValue }
+    init(stringLiteral value: String) { self.init(stringValue: value) }
+    init?(intValue: Int) { return nil }
+}
+
+extension Decoder {
+    fileprivate func backupFields(_ expected: Set<String>) throws -> KeyedDecodingContainer<BackupField> {
+        let fields = try container(keyedBy: BackupField.self)
+        guard Set(fields.allKeys.map(\.stringValue)) == expected else { throw BackupError.invalid }
+        return fields
+    }
+}
+
+extension KeyedDecodingContainer where Key == BackupField {
+    fileprivate func limitedList(_ key: Key, limit: Int) throws -> any UnkeyedDecodingContainer {
+        let list = try nestedUnkeyedContainer(forKey: key)
+        guard let count = list.count, count <= limit else { throw BackupError.tooLarge }
+        return list
+    }
+}
+
+extension LibraryBackup.Envelope {
+    init(from decoder: Decoder) throws {
+        version = try decoder.container(keyedBy: BackupField.self).decode(Int.self, forKey: "version")
+        guard version == 1 else { throw BackupError.version }
+        let fields = try decoder.backupFields(["version", "sha256", "manifest"])
+        sha256 = try fields.decode(String.self, forKey: "sha256")
+        manifest = try fields.decode(Data.self, forKey: "manifest")
+    }
+}
+
+extension LibraryBackup.Manifest {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.backupFields(["songs", "playlists", "favorites", "songOrder"])
+        songOrder = try fields.decode(SongOrder.self, forKey: "songOrder")
+        var list = try fields.limitedList("songs", limit: LibraryBackup.maxSongs)
+        var records: [LibraryBackup.Song] = []
+        while !list.isAtEnd {
+            let item = try list.superDecoder()
+            _ = try item.backupFields(["id", "title", "artist", "album", "byteCount", "sha256"])
+            records.append(try LibraryBackup.Song(from: item))
+        }
+        songs = records
+        _ = try fields.limitedList("favorites", limit: LibraryBackup.maxSongs)
+        favorites = try fields.decode([UUID].self, forKey: "favorites")
+        var groups = try fields.limitedList("playlists", limit: LibraryBackup.maxPlaylists)
+        var decodedLists: [Playlist] = []
+        while !groups.isAtEnd {
+            let item = try groups.superDecoder()
+            let record = try item.backupFields(["id", "name", "trackIDs"])
+            _ = try record.limitedList("trackIDs", limit: LibraryBackup.maxSongs)
+            decodedLists.append(try Playlist(from: item))
+        }
+        playlists = decodedLists
+    }
+}

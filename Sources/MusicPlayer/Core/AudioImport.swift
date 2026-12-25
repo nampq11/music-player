@@ -19,7 +19,7 @@ enum LocalAudioAsset {
 enum AudioImport {
     static let thumbnailMaxPixelSize = 480
 
-    private enum Failure: LocalizedError {
+    enum Failure: LocalizedError {
         case unsupported, unreadable, protected, providerUnavailable
 
         var errorDescription: String? {
@@ -32,12 +32,105 @@ enum AudioImport {
         }
     }
 
-    static func prepare(_ source: URL, storage: LibraryStorage) async throws -> Track {
+    /// Inspect only metadata while discovering selected directories; the Files provider may
+    /// materialize an authorized audio file later, during its individual coordinated copy.
+    @concurrent
+    static func discover(_ selections: [URL]) async -> ImportSelection {
+        var result = ImportSelection()
+        for selection in selections {
+            guard !Task.isCancelled, !result.limitReached else { break }
+            let scoped = selection.startAccessingSecurityScopedResource()
+            defer { if scoped { selection.stopAccessingSecurityScopedResource() } }
+            // Do not let coordination resolve a symbolic-link root.
+            var fresh = selection
+            fresh.removeAllCachedResourceValues()
+            guard selection.isFileURL, !selection.pathComponents.contains("."),
+                !selection.pathComponents.contains(".."),
+                let kind = try? fresh.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey]),
+                kind.isSymbolicLink == false
+            else {
+                result.recordUnreadableSelection()
+                continue
+            }
+            if kind.isDirectory == true {
+                var error: NSError?
+                var coordinated = false
+                let before = result
+                NSFileCoordinator().coordinate(
+                    readingItemAt: selection, options: .immediatelyAvailableMetadataOnly, error: &error
+                ) { directory in
+                    // The provider may relocate a coordinated item. Require the original selected
+                    // path so descendants retain the exact folder scope we can reopen later.
+                    guard directory.standardizedFileURL.path == selection.standardizedFileURL.path else { return }
+                    coordinated = true
+                    result.scan(selection)
+                }
+                if !coordinated || error != nil {
+                    result = before
+                    result.recordUnreadableSelection()
+                }
+            } else {
+                result.scan(selection)
+            }
+        }
+        return result
+    }
+
+    /// Commit each file independently. The catalog owner accepts a fully staged track or
+    /// throws without publishing it; a failed acceptance discards only that staged copy.
+    @MainActor
+    static func runBatch(
+        _ urls: [URL], storage: LibraryStorage, accept: @MainActor (Track) async throws -> Void,
+        update: @MainActor (ImportReport) -> Void
+    ) async {
+        let selection = await discover(urls)
+        var report = ImportReport(
+            total: selection.total, unsupported: selection.unsupported, failed: selection.failed,
+            incompleteScan: Task.isCancelled, limitReached: selection.limitReached)
+        update(report)
+        for (index, source) in selection.files.enumerated() {
+            if Task.isCancelled {
+                report.cancelled = selection.files.count - index
+                break
+            }
+            do {
+                let candidate = try await prepare(source, storage: storage)
+                do {
+                    try Task.checkCancellation()
+                    try await accept(candidate)
+                } catch {
+                    try? storage.discard(candidate)
+                    throw error
+                }
+                report.imported += 1
+            } catch CatalogError.duplicateTrack {
+                report.duplicates += 1
+            } catch Failure.unsupported, Failure.protected, Failure.unreadable {
+                report.unsupported += 1
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    report.cancelled = selection.files.count - index
+                    break
+                }
+                report.failed += 1
+                if report.firstFailure == nil {
+                    report.firstFailure = String(error.localizedDescription.prefix(512))
+                }
+            }
+            update(report)
+        }
+        update(report)
+    }
+
+    static func prepare(_ url: URL, storage: LibraryStorage) async throws -> Track {
+        try await prepare(ImportSource(url), storage: storage)
+    }
+
+    static func prepare(_ source: ImportSource, storage: LibraryStorage) async throws -> Track {
         let worker = Task.detached(priority: .userInitiated) {
-            let ext = source.pathExtension.lowercased()
-            guard source.isFileURL,
-                ["mp3", "flac", "wav", "wave", "aac", "m4a", "alac", "aiff", "aif", "caf"].contains(ext)
-            else { throw Failure.unsupported }
+            try Task.checkCancellation()
+            let ext = source.url.pathExtension.lowercased()
+            guard source.hasSupportedExtension else { throw Failure.unsupported }
             let id = UUID()
             let url = try copyFromProvider(source, id: id, ext: ext, storage: storage)
             let artworkURL = storage.artworkURL(for: id)
@@ -73,7 +166,7 @@ enum AudioImport {
                 try Task.checkCancellation()
                 return Track(
                     id: id, fileName: url.lastPathComponent,
-                    title: title ?? source.deletingPathExtension().lastPathComponent,
+                    title: title ?? source.url.deletingPathExtension().lastPathComponent,
                     artist: artist ?? "Unknown artist", album: album ?? "Unknown album",
                     duration: duration, format: container, byteCount: size,
                     sampleRate: rate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
@@ -92,13 +185,23 @@ enum AudioImport {
     }
 
     /// Keep Files provider scope and coordination around the byte copy only, never around playback.
-    private static func copyFromProvider(_ source: URL, id: UUID, ext: String, storage: LibraryStorage) throws -> URL {
-        let scoped = source.startAccessingSecurityScopedResource()
-        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+    private static func copyFromProvider(_ source: ImportSource, id: UUID, ext: String, storage: LibraryStorage) throws
+        -> URL
+    {
+        let folderScoped = source.folder?.startAccessingSecurityScopedResource() == true
+        defer { if folderScoped { source.folder?.stopAccessingSecurityScopedResource() } }
+        let scoped = source.url.startAccessingSecurityScopedResource()
+        defer { if scoped { source.url.stopAccessingSecurityScopedResource() } }
+        try source.validateFile(at: source.url)
+        try Task.checkCancellation()
         var coordinatorError: NSError?
         var result: Result<URL, Error>?
-        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinatorError) { readable in
-            result = Result { try storage.copyOriginal(at: readable, to: id, fileExtension: ext) }
+        NSFileCoordinator().coordinate(readingItemAt: source.url, options: [], error: &coordinatorError) { readable in
+            result = Result {
+                try Task.checkCancellation()
+                try source.validateFile(at: readable)
+                return try storage.copyOriginal(at: readable, to: id, fileExtension: ext)
+            }
         }
         if let coordinatorError {
             if case .success(let ownedCopy) = result { try? FileManager.default.removeItem(at: ownedCopy) }
@@ -150,7 +253,7 @@ enum AudioImport {
         return String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
     }
 
-    private static func fingerprint(_ url: URL) throws -> (String, Int64) {
+    static func fingerprint(_ url: URL) throws -> (String, Int64) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = SHA256()
@@ -245,4 +348,18 @@ enum AudioImport {
         try? FileManager.default.removeItem(at: url)
         return false
     }
+}
+
+struct ImportReport {
+    var total: Int?
+    var imported = 0
+    var duplicates = 0
+    var unsupported = 0
+    var failed = 0
+    var cancelled = 0
+    var incompleteScan = false
+    var limitReached = false
+    var firstFailure: String?
+
+    var processed: Int { imported + duplicates + unsupported + failed }
 }

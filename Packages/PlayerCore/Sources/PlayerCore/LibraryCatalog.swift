@@ -4,6 +4,11 @@ public struct Playlist: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public fileprivate(set) var name: String
     public fileprivate(set) var trackIDs: [UUID]
+
+    func hasValidMembership(in ids: Set<UUID>) -> Bool {
+        let members = Set(trackIDs)
+        return members.count == trackIDs.count && members.isSubset(of: ids)
+    }
 }
 
 public struct PlayEvent: Identifiable, Codable, Equatable, Sendable {
@@ -27,18 +32,26 @@ public enum CatalogError: LocalizedError, Equatable {
     }
 }
 
+public enum SongOrder: String, Codable, CaseIterable, Sendable {
+    case title = "Title"
+    case artist = "Artist"
+    case album = "Album"
+    case newest = "Recently added"
+}
+
 /// One durable catalog makes removing a track and all personal references a single index write.
 public struct LibraryCatalog: Codable, Equatable, Sendable {
     public private(set) var tracks: [Track] = []
     public private(set) var playlists: [Playlist] = []
     public private(set) var favoriteIDs: Set<UUID> = []
     public private(set) var history: [PlayEvent] = []
+    public var songOrder: SongOrder?
     public static let historyLimit = 500
     private let version = 1
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case version, tracks, playlists, favoriteIDs, history }
+    private enum CodingKeys: String, CodingKey { case version, tracks, playlists, favoriteIDs, history, songOrder }
 
     public init(from decoder: Decoder) throws {
         if let fields = try? decoder.container(keyedBy: CodingKeys.self) {
@@ -47,6 +60,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             playlists = try fields.decode([Playlist].self, forKey: .playlists)
             favoriteIDs = try fields.decode(Set<UUID>.self, forKey: .favoriteIDs)
             history = try fields.decode([PlayEvent].self, forKey: .history)
+            songOrder = try fields.decodeIfPresent(SongOrder.self, forKey: .songOrder)
         } else {
             tracks = try decoder.singleValueContainer().decode([Track].self).map(\.migratedFromLegacyArray)
         }
@@ -56,8 +70,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             favoriteIDs.isSubset(of: ids),
             Set(playlists.map(\.id)).count == playlists.count,
             playlists.allSatisfy({ playlist in
-                Self.isValidName(playlist.name) && Set(playlist.trackIDs).count == playlist.trackIDs.count
-                    && Set(playlist.trackIDs).isSubset(of: ids)
+                Self.isValidName(playlist.name) && playlist.hasValidMembership(in: ids)
             }),
             Set(playlists.map { Self.nameKey($0.name) }).count == playlists.count,
             history.count <= Self.historyLimit, Set(history.map(\.id)).count == history.count,
@@ -89,11 +102,19 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     public mutating func remove(_ trackID: UUID) throws {
-        guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { throw CatalogError.notFound }
-        tracks.remove(at: index)
-        favoriteIDs.remove(trackID)
-        history.removeAll { $0.trackID == trackID }
-        for index in playlists.indices { playlists[index].trackIDs.removeAll { $0 == trackID } }
+        guard !removeTracks([trackID]).isEmpty else { throw CatalogError.notFound }
+    }
+
+    /// The confirmed selection is intersected with the current catalog, never restored from a stale snapshot.
+    public mutating func removeTracks(_ ids: Set<UUID>) -> [Track] {
+        let removed = tracks.filter { ids.contains($0.id) }
+        guard !removed.isEmpty else { return [] }
+        let removedIDs = Set(removed.map(\.id))
+        tracks.removeAll { removedIDs.contains($0.id) }
+        favoriteIDs.subtract(removedIDs)
+        history.removeAll { removedIDs.contains($0.trackID) }
+        for index in playlists.indices { playlists[index].trackIDs.removeAll { removedIDs.contains($0) } }
+        return removed
     }
 
     public mutating func toggleFavorite(_ trackID: UUID) throws {
@@ -142,6 +163,13 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         playlists[i].trackIDs = playlists[i].trackIDs.moved(fromOffsets: offsets, toOffset: destination)
     }
 
+    /// Called only with the validated, remapped contents of a backup preview.
+    mutating func restoreOrganization(playlists: [Playlist], favorites: Set<UUID>, order: SongOrder) {
+        self.playlists = playlists
+        favoriteIDs = favorites
+        songOrder = order
+    }
+
     private func playlistIndex(_ id: UUID) throws -> Int {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { throw CatalogError.notFound }
         return i
@@ -152,7 +180,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             && (track.sampleRate.map { $0.isFinite && $0 > 0 } ?? true) && (track.channels.map { $0 > 0 } ?? true)
             && (track.bitDepth.map { $0 > 0 } ?? true)
             && (track.contentHash.map { hash in
-                hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+                hash.isSHA256Hex
             } ?? true)
     }
 
@@ -160,7 +188,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func nameKey(_ name: String) -> String {
+    static func nameKey(_ name: String) -> String {
         name.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 
@@ -173,7 +201,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     /// A valid name is trimmed, 1 to 100 characters long and contains no control characters.
-    private static func isValidName(_ name: String) -> Bool {
+    static func isValidName(_ name: String) -> Bool {
         normalizedName(name) == name && !name.isEmpty && name.count <= 100
             && name.rangeOfCharacter(from: .controlCharacters) == nil
     }

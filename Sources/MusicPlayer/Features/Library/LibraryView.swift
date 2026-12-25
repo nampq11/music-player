@@ -10,18 +10,20 @@ struct LibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var importing = false
     @State private var showingPlayer = false
+    @State private var showingImportReport = false
     @State private var query = ""
 
     var body: some View {
         tabs
             .fileImporter(
-                isPresented: $importing, allowedContentTypes: [.audio],
+                isPresented: $importing, allowedContentTypes: [.audio, .folder],
                 allowsMultipleSelection: true
             ) { result in
                 Task { @MainActor in
                     switch result {
                     case .success(let urls):
-                        await library.importFiles(urls)
+                        library.importFiles(urls)
+                        showingImportReport = library.importReport != nil
                     case .failure(let error):
                         let failure = error as NSError
                         if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.userCancelled.rawValue {
@@ -35,7 +37,11 @@ struct LibraryView: View {
                 NowPlayingView()
                     .presentationDragIndicator(.visible)
             }
-            .modifier(PlayerErrorAlert(enabled: !showingPlayer))
+            .sheet(isPresented: $showingImportReport) {
+                ImportReportView()
+                    .presentationDragIndicator(.visible)
+            }
+            .modifier(PlayerErrorAlert(enabled: !showingPlayer && !showingImportReport))
             .environment(library)
             .environment(playback)
             .tint(colorScheme == .dark ? AppAccent.dark : AppAccent.light)
@@ -65,8 +71,9 @@ struct LibraryView: View {
         }
         .searchable(text: $query, prompt: "Songs, artists, albums")
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: playback.currentTrack != nil || library.isImporting) {
-            NativePlayerAccessory(open: { showingPlayer = true })
+        .tabViewBottomAccessory(isEnabled: playback.currentTrack != nil || library.importReport != nil) {
+            NativePlayerAccessory(
+                open: { showingPlayer = true }, showImport: { showingImportReport = true })
         }
     }
 
@@ -93,9 +100,9 @@ struct LibraryView: View {
     ) -> some View {
         NavigationStack { content() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if library.isImporting || playback.currentTrack != nil {
+                if library.importReport != nil || playback.currentTrack != nil {
                     VStack(spacing: 0) {
-                        ImportStatus()
+                        ImportStatus(open: { showingImportReport = true })
                         if let track = playback.currentTrack {
                             Divider()
                             MiniPlayer(track: track, open: { showingPlayer = true })
@@ -117,6 +124,7 @@ enum AppAccent {
 @available(iOS 26.1, *)
 private struct NativePlayerAccessory: View {
     let open: () -> Void
+    let showImport: () -> Void
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
@@ -126,28 +134,110 @@ private struct NativePlayerAccessory: View {
     var body: some View {
         if let track = playback.currentTrack {
             HStack(spacing: 0) {
-                if library.isImporting {
-                    ProgressView()
-                        .controlSize(.small)
-                        .padding(.leading, 8)
-                        .accessibilityLabel("Importing music")
-                }
+                ImportStatus(open: showImport, compact: true)
                 MiniPlayer(track: track, open: open, compact: compact)
             }
         } else {
-            ImportStatus()
+            ImportStatus(open: showImport)
         }
     }
 }
 
 private struct ImportStatus: View {
+    let open: () -> Void
+    var compact = false
     @Environment(LibraryStore.self) private var library
 
     var body: some View {
-        if library.isImporting {
-            ProgressView("Importing music…")
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
+        if let report = library.importReport {
+            Button(action: open) {
+                HStack(spacing: 6) {
+                    if library.isImporting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "tray")
+                    }
+                    if !compact {
+                        Text(status(report))
+                            .font(.subheadline)
+                    }
+                }
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(status(report))
+            .accessibilityHint("Open import progress and results")
+        }
+    }
+
+    private func status(_ report: ImportReport) -> String {
+        if !library.isImporting { return "Import results" }
+        if library.isCancellingImport { return "Stopping import…" }
+        if let total = report.total { return "Importing: \(report.processed) / \(total)" }
+        return "Finding audio files…"
+    }
+}
+
+private struct ImportReportView: View {
+    @Environment(LibraryStore.self) private var library
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let report = library.importReport {
+                    Section {
+                        if library.isImporting {
+                            if let total = report.total, total > 0 {
+                                ProgressView(value: Double(report.processed), total: Double(total)) {
+                                    Text("\(report.processed) of \(total) processed")
+                                }
+                            } else {
+                                ProgressView("Finding audio files…")
+                            }
+                            Button(library.isCancellingImport ? "Stopping…" : "Cancel import", role: .destructive) {
+                                library.cancelImport()
+                            }
+                            .disabled(library.isCancellingImport)
+                        } else {
+                            Text(report.incompleteScan || report.cancelled > 0 ? "Import stopped." : "Import finished.")
+                                .font(.headline)
+                            if report.incompleteScan {
+                                Text("The scan was interrupted. Unseen files are not counted.")
+                            }
+                        }
+                        if report.limitReached {
+                            Text("The folder scan reached its entry limit. Select smaller folders to import the rest.")
+                        }
+                    }
+                    Section("Results") {
+                        LabeledContent("Imported", value: report.imported.formatted())
+                        LabeledContent("Duplicates", value: report.duplicates.formatted())
+                        LabeledContent("Unsupported", value: report.unsupported.formatted())
+                        LabeledContent("Failed", value: report.failed.formatted())
+                        LabeledContent("Cancelled", value: report.cancelled.formatted())
+                    }
+                    if report.failed > 0 {
+                        Section("Files and storage") {
+                            Text(
+                                "Some items could not be read or saved. Check Files access and available storage. Unreadable folder contents are not counted."
+                            )
+                            if let failure = report.firstFailure {
+                                Text(failure).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Import music")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(library.isImporting ? "Close" : "Done") {
+                        library.dismissImportReport()
+                        dismiss()
+                    }
+                }
+            }
         }
     }
 }
