@@ -15,17 +15,66 @@ public struct ImportSource: Sendable {
             .contains(url.pathExtension.lowercased())
     }
 
+    /// Reject traversal in the original relative representation before Foundation normalizes it.
+    public static func hasSafePath(_ url: URL) -> Bool {
+        let absolute = url.absoluteURL.path
+        guard url.isFileURL, absolute.hasPrefix("/") else { return false }
+        let rawParts = url.relativePath.split(separator: "/")
+        let absoluteParts = absolute.split(separator: "/")
+        let urlParts = url.pathComponents
+        return !urlParts.contains(".") && !urlParts.contains("..")
+            && !rawParts.contains(".") && !rawParts.contains("..")
+            && !absoluteParts.contains(".") && !absoluteParts.contains("..")
+    }
+
+    private static func pathParts(_ url: URL) throws -> [String] {
+        guard hasSafePath(url) else { throw CatalogError.invalidIndex }
+        // Use filesystem components, independent of URL directory trailing separators or relative bases.
+        return url.absoluteURL.path.split(separator: "/").map(String.init)
+    }
+
+    private static func sameComponent(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.elementsEqual(rhs.utf8)
+    }
+
     /// Recheck the original path and, inside the file coordinator, its readable path. A directory
     /// may have changed since discovery; do not follow a newly introduced symbolic-link ancestor.
     public func validateFile(at readable: URL) throws {
-        guard readable.isFileURL, !readable.pathComponents.contains("."), !readable.pathComponents.contains("..")
-        else { throw CatalogError.invalidIndex }
+        let path = try Self.pathParts(readable)
         if let folder {
-            let path = readable.pathComponents
-            let prefix = folder.pathComponents
-            guard path.count > prefix.count, path.starts(with: prefix) else { throw CatalogError.invalidIndex }
+            let prefix = try Self.pathParts(folder)
             var directory = folder
-            for component in path.dropFirst(prefix.count).dropLast() {
+            let relative: ArraySlice<String>
+            if path.count > prefix.count, path.starts(with: prefix, by: Self.sameComponent) {
+                relative = path.dropFirst(prefix.count)
+            } else {
+                // Darwin may represent one system directory as /var/... or /private/var/....
+                // Standardization alone is not authorization: retain the raw descendant components
+                // and attest that the alternative root is the same directory, not a relocated item.
+                let standardPath = try Self.pathParts(readable.standardizedFileURL)
+                let standardPrefix = try Self.pathParts(folder.standardizedFileURL)
+                guard standardPath.count > standardPrefix.count,
+                    standardPath.starts(with: standardPrefix, by: Self.sameComponent)
+                else {
+                    throw CatalogError.invalidIndex
+                }
+                relative = standardPath.dropFirst(standardPrefix.count)
+                guard path.count >= relative.count,
+                    path.suffix(relative.count).elementsEqual(relative, by: Self.sameComponent)
+                else {
+                    throw CatalogError.invalidIndex
+                }
+                let alternative = URL(
+                    fileURLWithPath: "/" + path.dropLast(relative.count).joined(separator: "/"), isDirectory: true)
+                guard try Self.attributes(folder).isDirectory == true,
+                    try Self.attributes(alternative).isDirectory == true
+                else { throw CatalogError.invalidIndex }
+                var relationship = FileManager.URLRelationship.other
+                try FileManager.default.getRelationship(&relationship, ofDirectoryAt: folder, toItemAt: alternative)
+                guard relationship == .same else { throw CatalogError.invalidIndex }
+                directory = alternative
+            }
+            for component in relative.dropLast() {
                 guard try Self.attributes(directory).isDirectory == true else { throw CatalogError.invalidIndex }
                 directory.appendPathComponent(component, isDirectory: true)
             }
@@ -35,8 +84,7 @@ public struct ImportSource: Sendable {
     }
 
     fileprivate static func attributes(_ url: URL) throws -> URLResourceValues {
-        guard url.isFileURL, !url.pathComponents.contains("."), !url.pathComponents.contains("..")
-        else { throw CatalogError.invalidIndex }
+        guard hasSafePath(url) else { throw CatalogError.invalidIndex }
         var fresh = url
         fresh.removeAllCachedResourceValues()
         let values = try fresh.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
