@@ -17,23 +17,23 @@ public struct ImportSource: Sendable {
 
     /// Reject traversal in the original relative representation before Foundation normalizes it.
     public static func hasSafePath(_ url: URL) -> Bool {
+        (try? pathParts(url)) != nil
+    }
+
+    private static func pathParts(_ url: URL) throws -> [Substring] {
+        guard url.isFileURL else { throw CatalogError.invalidIndex }
         let absolute = url.absoluteURL.path
-        guard url.isFileURL, absolute.hasPrefix("/") else { return false }
-        let rawParts = url.relativePath.split(separator: "/")
-        let absoluteParts = absolute.split(separator: "/")
-        let urlParts = url.pathComponents
-        return !urlParts.contains(".") && !urlParts.contains("..")
-            && !rawParts.contains(".") && !rawParts.contains("..")
-            && !absoluteParts.contains(".") && !absoluteParts.contains("..")
+        let parts = absolute.split(separator: "/")
+        func isTraversal(_ part: some StringProtocol) -> Bool { part == "." || part == ".." }
+        guard absolute.hasPrefix("/"), !url.pathComponents.contains(where: isTraversal),
+            !url.relativePath.split(separator: "/").contains(where: isTraversal),
+            !parts.contains(where: isTraversal)
+        else { throw CatalogError.invalidIndex }
+        // Filesystem components are independent of URL directory trailing separators or relative bases.
+        return parts
     }
 
-    private static func pathParts(_ url: URL) throws -> [String] {
-        guard hasSafePath(url) else { throw CatalogError.invalidIndex }
-        // Use filesystem components, independent of URL directory trailing separators or relative bases.
-        return url.absoluteURL.path.split(separator: "/").map(String.init)
-    }
-
-    private static func sameComponent(_ lhs: String, _ rhs: String) -> Bool {
+    private static func sameComponent(_ lhs: Substring, _ rhs: Substring) -> Bool {
         lhs.utf8.elementsEqual(rhs.utf8)
     }
 
@@ -44,7 +44,7 @@ public struct ImportSource: Sendable {
         if let folder {
             let prefix = try Self.pathParts(folder)
             var directory = folder
-            let relative: ArraySlice<String>
+            let relative: ArraySlice<Substring>
             if path.count > prefix.count, path.starts(with: prefix, by: Self.sameComponent) {
                 relative = path.dropFirst(prefix.count)
             } else {
@@ -76,7 +76,7 @@ public struct ImportSource: Sendable {
             }
             for component in relative.dropLast() {
                 guard try Self.attributes(directory).isDirectory == true else { throw CatalogError.invalidIndex }
-                directory.appendPathComponent(component, isDirectory: true)
+                directory.appendPathComponent(String(component), isDirectory: true)
             }
             guard try Self.attributes(directory).isDirectory == true else { throw CatalogError.invalidIndex }
         }
