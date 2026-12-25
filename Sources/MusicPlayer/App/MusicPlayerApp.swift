@@ -9,7 +9,7 @@ struct MusicPlayerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            LibraryView(library: library, playback: playback)
+            AppRootView(library: library, playback: playback)
                 .onAppear {
                     guard let directory = library.checkpointDirectory else { return }
                     playback.attach(

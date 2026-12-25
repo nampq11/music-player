@@ -143,16 +143,7 @@ jobs:
         timeout-minutes: 5
         run: |
           build_dir="$RUNNER_TEMP/native-import-check"
-          mkdir "$build_dir"
-          target="$(uname -m)-apple-macos15.0"
-          swiftc -swift-version 6 -target "$target" -emit-module -emit-library -module-name PlayerCore \
-            Packages/PlayerCore/Sources/PlayerCore/*.swift -emit-module-path "$build_dir/PlayerCore.swiftmodule" \
-            -o "$build_dir/libPlayerCore.dylib"
-          swiftc -swift-version 6 -target "$target" -parse-as-library -I "$build_dir" -L "$build_dir" -lPlayerCore \
-            Sources/MusicPlayer/Core/LocalLyrics.swift \
-            Sources/MusicPlayer/Core/AudioImport.swift Sources/MusicPlayer/Core/NowPlayingArtwork.swift \
-            Sources/MusicPlayer/Core/BackupFiles.swift \
-            scripts/check_native_import.swift -o "$build_dir/check-import"
+          python3 scripts/build_native_import.py "$build_dir"
           DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import"
           sips -s format jpeg -Z 240 Resources/AppIcon.png --out "$build_dir/preview.jpg" >/dev/null
           DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import" --preview-library \

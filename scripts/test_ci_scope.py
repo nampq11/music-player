@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from build_native_import import ROOT, build
 from ci_scope import changed_paths, classify, gate_failures
 from check_source import check_empty_preview, check_preview
 
@@ -24,7 +25,7 @@ class ScopeTests(unittest.TestCase):
             ("Resources/AppIcon.svg",): (False, False),
             # Only verification tooling / tests.
             (".swiftlint.yml", ".swift-format"): (True, False),
-            ("Packages/PlayerCore/Tests/PlayerCoreTests/PlaybackQueueTests.swift",): (True, False),
+            ("Packages/PlayerCore/Tests/PlayerCoreTests/Playback/PlaybackQueueTests.swift",): (True, False),
             ("docs/DESIGN.md", ".swift-format"): (True, False),
             # Only iOS packaging.
             ("Info.plist",): (False, True),
@@ -34,15 +35,16 @@ class ScopeTests(unittest.TestCase):
             # The union of affected jobs; full verification for unknown paths.
             ("Info.plist", ".swiftlint.yml"): (True, True),
             ("Sources/MusicPlayer/Features/Player/NowPlayingView.swift",): (True, True),
-            ("Packages/PlayerCore/Sources/PlayerCore/Track.swift",): (True, True),
+            ("Packages/PlayerCore/Sources/PlayerCore/Models/Track.swift",): (True, True),
             ("Package.swift",): (True, True),
             ("Packages/PlayerCore/Package.swift",): (True, True),
             ("Package.resolved",): (True, True),
             (".github/workflows/ci.yml",): (True, True),
             ("scripts/ci_scope.py",): (True, True),
+            ("scripts/build_native_import.py",): (True, True),
             ("scripts/check_native_import.swift",): (True, True),
             ("scripts/check_source.py",): (True, True),
-            ("README.md", "Sources/MusicPlayer/Core/PlaybackService.swift"): (True, True),
+            ("README.md", "Sources/MusicPlayer/Core/Playback/PlaybackService.swift"): (True, True),
             ("Sources/MusicPlayer/example.md",): (True, True),
             ("docs/example.swift",): (True, True),
             ("Resources/new-resource.png",): (True, True),
@@ -53,6 +55,36 @@ class ScopeTests(unittest.TestCase):
         for paths, expected in cases.items():
             with self.subTest(paths=paths):
                 self.assertEqual(classify(list(paths)), expected)
+
+    def test_swift_target_scopes(self):
+        for target, expected in (
+            ("Sources/MusicPlayer", (True, True)),
+            ("Packages/PlayerCore/Sources/PlayerCore", (True, True)),
+            ("Packages/PlayerCore/Tests/PlayerCoreTests", (True, False)),
+        ):
+            sources = list((ROOT / target).rglob("*.swift"))
+            self.assertTrue(sources, target)
+            for source in sources:
+                path = source.relative_to(ROOT).as_posix()
+                with self.subTest(path=path):
+                    self.assertEqual(classify([path]), expected)
+
+    def test_native_import_compiler_inputs(self):
+        with tempfile.TemporaryDirectory() as directory, patch("build_native_import.subprocess.run") as compiler:
+            build(Path(directory) / "native-import-check")
+
+        def sources(call):
+            return [Path(arg) for arg in call.args[0] if str(arg).endswith(".swift")]
+
+        core, smoke = compiler.call_args_list
+        expected = list(ROOT.glob("Packages/PlayerCore/Sources/PlayerCore/**/*.swift"))
+        self.assertTrue(expected)
+        self.assertCountEqual(sources(core), expected)
+        self.assertCountEqual(
+            [path.name for path in sources(smoke)],
+            ["AudioImport.swift", "BackupFiles.swift", "LocalLyrics.swift", "NowPlayingArtwork.swift",
+             "check_native_import.swift"],
+        )
 
     def test_merge_gate_fails_closed(self):
         # A selected skip includes a draft or a runner that never executes.
@@ -120,6 +152,9 @@ class ScopeTests(unittest.TestCase):
                 git("config", "user.email", "test@example.invalid")
                 Path("code.swift").write_text("original\n")
                 Path("CHANGELOG.md").write_text("original\n")
+                source = Path("Packages/PlayerCore/Sources/PlayerCore/Playback/Queue.swift")
+                source.parent.mkdir(parents=True)
+                source.write_text("struct Queue {}\n")
                 base = commit("base")
                 git("checkout", "-qb", "docs")
                 Path("CHANGELOG.md").write_text("updated\n")
@@ -140,6 +175,15 @@ class ScopeTests(unittest.TestCase):
                 moved = commit("rename code into docs")
                 self.assertEqual(set(changed_paths("push", merged, moved)), {"code.swift", "docs/example.md"})
                 self.assertEqual(classify(changed_paths("push", merged, moved)), (True, True))
+
+                # A portable-only destination must not hide a removed production source in a PR.
+                nested_test = Path("Packages/PlayerCore/Tests/PlayerCoreTests/Playback/QueueTests.swift")
+                nested_test.parent.mkdir(parents=True)
+                source.rename(nested_test)
+                test_move = commit("move production source to nested tests")
+                paths = changed_paths("pull_request", moved, test_move)
+                self.assertEqual(set(paths), {source.as_posix(), nested_test.as_posix()})
+                self.assertEqual(classify(paths), (True, True))
 
                 for event, before, head in [
                     ("workflow_dispatch", base, docs), ("push", "0" * 40, docs),

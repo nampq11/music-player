@@ -199,14 +199,17 @@ private struct LyricsTextView: View {
     var body: some View {
         if document.timedLines.isEmpty {
             ScrollView {
-                Text(verbatim: document.untimedLines.joined(separator: "\n"))
-                    .font(.title3)
+                untimedText
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
         } else {
             timedText
         }
+    }
+
+    private var untimedText: some View {
+        Text(verbatim: document.untimedLines.joined(separator: "\n")).font(.title3)
     }
 
     @ViewBuilder
@@ -253,8 +256,7 @@ private struct LyricsTextView: View {
                         }
                         if !document.untimedLines.isEmpty {
                             Text("Untimed lines").font(.subheadline.bold()).accessibilityAddTraits(.isHeader)
-                            Text(verbatim: document.untimedLines.joined(separator: "\n"))
-                                .font(.title3)
+                            untimedText
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

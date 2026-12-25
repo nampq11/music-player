@@ -12,7 +12,7 @@ struct NowPlayingView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var detail: Detail?
 
-    private var accent: Color { colorScheme == .dark ? AppAccent.dark : AppAccent.light }
+    private var accent: Color { AppAccent.color(for: colorScheme) }
 
     private enum Detail: Hashable, Identifiable {
         case queue, information, lyrics, sleepTimer
