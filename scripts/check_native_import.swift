@@ -359,7 +359,31 @@ struct NativeImportCheck {
         for source in coordinated.files {
             do { try source.validateFile(at: source.url) } catch {
                 throw Failure.mismatch(
-                    "discovered fixture validation \(source.url.lastPathComponent): \(errorType(error))")
+                    "discovered fixture validation \(source.url.lastPathComponent): \(errorType(error)); \(validationProbe(source))"
+                )
+            }
+        }
+
+        // Darwin's /var and /private/var names describe the same temporary folder. Validate both
+        // representations explicitly without relaxing containment or permitting symbolic-link descendants.
+        let alternatePath: String?
+        if folder.path.hasPrefix("/private/var/") {
+            alternatePath = String(folder.path.dropFirst("/private".count))
+        } else if folder.path.hasPrefix("/var/") {
+            alternatePath = "/private" + folder.path
+        } else {
+            alternatePath = nil
+        }
+        if let alternatePath {
+            let alternate = URL(fileURLWithPath: alternatePath, isDirectory: true)
+            let alternateFile = alternate.appendingPathComponent("First.wav")
+            let source = ImportSource(alternateFile, folder: folder)
+            do {
+                try source.validateFile(at: alternateFile)
+                try ImportSource(first, folder: alternate).validateFile(at: first)
+            } catch {
+                throw Failure.mismatch(
+                    "equivalent temporary-folder path: \(errorType(error)); \(validationProbe(source))")
             }
         }
 
@@ -470,6 +494,29 @@ struct NativeImportCheck {
         if let catalog = error as? CatalogError { return "Catalog.\(catalog)" }
         let failure = error as NSError
         return "\(failure.domain):\(failure.code)"
+    }
+
+    private static func validationProbe(_ source: ImportSource) -> String {
+        guard let folder = source.folder else { return "folder absent" }
+        let path = source.url.pathComponents
+        let prefix = folder.pathComponents
+        let normalized = source.url.standardizedFileURL.path.split(separator: "/")
+        let normalizedRoot = folder.standardizedFileURL.path.split(separator: "/")
+        let common = zip(path, prefix).prefix { $0.0 == $0.1 }.count
+        func flags(_ url: URL) -> String {
+            var fresh = url
+            fresh.removeAllCachedResourceValues()
+            do {
+                let values = try fresh.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
+                return
+                    "dir=\(String(describing: values.isDirectory)),regular=\(String(describing: values.isRegularFile)),link=\(String(describing: values.isSymbolicLink))"
+            } catch { return errorType(error) }
+        }
+        let relativeCount = max(1, normalized.count - normalizedRoot.count)
+        var rawAncestor = source.url.absoluteURL
+        for _ in 0..<relativeCount { rawAncestor.deleteLastPathComponent() }
+        return
+            "rawDepth=\(path.count)/\(prefix.count),common=\(common),normalizedDepth=\(normalized.count)/\(normalizedRoot.count),normalizedPrefix=\(normalized.starts(with: normalizedRoot)),ancestorStandardizedEqual=\(rawAncestor.standardizedFileURL.path == folder.standardizedFileURL.path),ancestorResolvedEqual=\(rawAncestor.resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path),safe=\(ImportSource.hasSafePath(source.url))/\(ImportSource.hasSafePath(folder)),file[\(flags(source.url))],folder[\(flags(folder))],ancestor[\(flags(rawAncestor))]"
     }
 
     private static func coordinatorProbe(_ url: URL, metadataOnly: Bool, source: ImportSource? = nil) -> String {

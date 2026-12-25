@@ -342,6 +342,33 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     #expect(invalid.failed == 2 && invalid.files.isEmpty)
 }
 
+@Test func relativeFileURLsPreserveContainmentWithoutNormalizingAwayTraversal() throws {
+    let manager = FileManager.default
+    let parent = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? manager.removeItem(at: parent) }
+    let folder = parent.appendingPathComponent("Selected", isDirectory: true)
+    let nested = folder.appendingPathComponent("Album", isDirectory: true)
+    let sibling = parent.appendingPathComponent("Selected-other", isDirectory: true)
+    try manager.createDirectory(at: nested, withIntermediateDirectories: true)
+    try manager.createDirectory(at: sibling, withIntermediateDirectories: true)
+    let bytes = Data([0, 0])
+    try bytes.write(to: folder.appendingPathComponent("First.wav"))
+    try bytes.write(to: nested.appendingPathComponent("Second.wav"))
+    let outside = sibling.appendingPathComponent("Outside.wav")
+    try bytes.write(to: outside)
+    let directoryURL = URL(fileURLWithPath: folder.path + "/", isDirectory: true)
+    let relative = try #require(URL(string: "Album/Second.wav", relativeTo: directoryURL))
+    let discovered = ImportSource(relative, folder: directoryURL)
+    try discovered.validateFile(at: relative)
+    try discovered.validateFile(at: nested.appendingPathComponent("Second.wav"))
+    let dot = try #require(URL(string: "Album/../First.wav", relativeTo: directoryURL))
+    #expect(!ImportSource.hasSafePath(dot))
+    #expect(throws: CatalogError.invalidIndex) { try discovered.validateFile(at: dot) }
+    let escaped = try #require(URL(string: "../Selected-other/Outside.wav", relativeTo: directoryURL))
+    #expect(throws: CatalogError.invalidIndex) { try discovered.validateFile(at: escaped) }
+    #expect(throws: CatalogError.invalidIndex) { try discovered.validateFile(at: outside) }
+}
+
 @Test func folderScanReportsItsBoundInsteadOfClaimingTheWholeTreeWasRead() throws {
     let files = FileManager.default
     let root = files.temporaryDirectory.standardizedFileURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
