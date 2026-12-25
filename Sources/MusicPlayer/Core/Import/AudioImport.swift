@@ -390,7 +390,10 @@ enum AudioImport {
         var updates: [UUID: Tag] = [:]
         for track in tracks {
             try Task.checkCancellation()
-            guard let url = storage.readableAudioURL(for: track) else { continue }
+            guard let url = storage.readableAudioURL(for: track),
+                let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                Int64(size) == track.byteCount
+            else { continue }
             updates[track.id] = try? await read(url)
         }
         return updates

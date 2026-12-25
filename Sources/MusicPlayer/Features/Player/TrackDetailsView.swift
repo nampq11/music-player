@@ -108,7 +108,16 @@ private struct MetadataFieldEditor: View {
                     TextField(field.labelText, text: $value)
                         .autocorrectionDisabled()
                 } footer: {
-                    Text("Enter a value to override the imported metadata. Use Reset to Imported to remove your edit.")
+                    VStack(alignment: .leading) {
+                        Text(
+                            "Enter a value to override the imported metadata. Use Reset to Imported to remove your edit."
+                        )
+                        if field == .artist || field == .album {
+                            Text(
+                                "If two pinned groups merge, only the first pin remains. Reset does not recreate merged pins."
+                            )
+                        }
+                    }
                 }
                 Section("Original library value") {
                     Text(verbatim: track.importedValue(for: field) ?? "Unknown")

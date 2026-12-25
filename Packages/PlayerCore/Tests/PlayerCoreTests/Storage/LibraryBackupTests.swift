@@ -448,3 +448,26 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
         }
     }
 }
+
+@Test func backupMetadataRestoreReanchorsSurvivingArtistPins() throws {
+    let a1 = catalogTrack("A1", hash: String(repeating: "a", count: 64), artist: "A")
+    let a2 = catalogTrack("A2", hash: String(repeating: "b", count: 64), artist: "A")
+    let b = catalogTrack("B", hash: String(repeating: "c", count: 64), artist: "B")
+    var target = LibraryCatalog()
+    for song in [a1, a2, b] { try target.insert(song) }
+    try target.setPinned(true, target: .artist(a1.id))
+    try target.setPinned(true, target: .artist(b.id))
+    let pins = target.pins.map(\.id)
+    var source = target
+    try source.setMetadataOverrides(MetadataValues([.artist: "B"]), for: a1.id)
+    let backup = try LibraryBackup(catalog: source, songOrder: .title, fingerprint: recordedDigest)
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = try LibraryStorage(at: root)
+    try storage.save(target)
+    let restored = try backup.preview(in: target, fingerprint: recordedDigest).restore(replacing: target, in: storage)
+    #expect(restored.pins.map(\.id) == pins)
+    #expect(restored.pins.map(\.target) == [.artist(a2.id), .artist(b.id)])
+    #expect(try storage.load() == restored)
+}

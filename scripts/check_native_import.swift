@@ -706,6 +706,12 @@ struct NativeImportCheck {
         try require(refreshedGain[imported.id] == expectedGain, "ReplayGain refresh from owned copy")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("tagged copy") }
         try require(try Data(contentsOf: copy) == bytes, "metadata scan must not rewrite audio")
+        var altered = bytes
+        altered.append(0)
+        try altered.write(to: copy)
+        let rejectedRefresh = try await AudioImport.refreshLibraryTags(for: [imported], storage: storage)
+        try require(rejectedRefresh.isEmpty, "changed-size file must not supply refreshed tags")
+        try bytes.write(to: copy)
         try storage.discard(imported)
     }
 

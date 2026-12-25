@@ -177,10 +177,15 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     /// Apply a completed scan to the current catalog: a concurrent removal must never resurrect a song.
     public mutating func applyAlbumTags(_ updates: [UUID: AlbumTags]) {
+        var former: [Track] = []
         for index in tracks.indices where tracks[index].albumTags == nil {
-            if let tags = updates[tracks[index].id] { tracks[index].albumTags = tags }
+            if let tags = updates[tracks[index].id] {
+                let previous = tracks[index]
+                tracks[index].albumTags = tags
+                if AlbumKey(previous) != AlbumKey(tracks[index]) { former.append(previous) }
+            }
         }
-        reconcilePins()
+        if !former.isEmpty { reconcilePins(formerTracks: former) }
     }
 
     public mutating func applyDescriptiveTags(_ updates: [UUID: DescriptiveTags]) {
@@ -201,8 +206,11 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     public mutating func setMetadataOverrides(_ values: MetadataValues?, for id: UUID) throws {
         guard let index = tracks.firstIndex(where: { $0.id == id }) else { throw CatalogError.notFound }
+        let former = tracks[index]
         tracks[index].metadataOverrides = values?.isEmpty == false ? values : nil
-        reconcilePins()
+        if former.artist != tracks[index].artist || AlbumKey(former) != AlbumKey(tracks[index]) {
+            reconcilePins(formerTracks: [former])
+        }
     }
 
     /// Backup matching proved one-to-one content identity. The subsequent organization restore reconciles pins.
@@ -244,7 +252,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         if history.first?.id != activeListeningEventID { activeListeningEventID = nil }
         listeningArchive.removeTracks(removedIDs)
         for index in playlists.indices { playlists[index].entries.removeAll { removedIDs.contains($0.trackID) } }
-        reconcilePins(removed: removed)
+        reconcilePins(formerTracks: removed)
         return removed
     }
 
@@ -353,13 +361,14 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     /// Called only with the validated, remapped contents of a backup preview.
     mutating func restoreOrganization(
-        playlists: [Playlist], folders: [PlaylistFolder] = [], favorites: Set<UUID>, order: SongOrder
+        playlists: [Playlist], folders: [PlaylistFolder] = [], favorites: Set<UUID>, order: SongOrder,
+        formerTracks: [Track] = []
     ) {
         self.playlists = playlists
         self.folders = folders
         favoriteIDs = favorites
         songOrder = order
-        reconcilePins()
+        reconcilePins(formerTracks: formerTracks)
     }
 
     public func isPinned(_ target: LibraryPinTarget) -> Bool {
@@ -392,23 +401,27 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         pins = pins.moved(fromOffsets: offsets, toOffset: destination)
     }
 
-    private mutating func reconcilePins(removed: [Track] = []) {
+    private mutating func reconcilePins(formerTracks: [Track] = []) {
         guard !pins.isEmpty else { return }
         let index = PinIndex(tracks: tracks, playlists: playlists, smartPlaylists: smartPlaylists)
-        let former = Dictionary(uniqueKeysWithValues: removed.map { ($0.id, $0) })
+        let former = Dictionary(uniqueKeysWithValues: formerTracks.map { ($0.id, $0) })
         let albums = former.isEmpty ? [:] : Dictionary(tracks.lazy.map { (AlbumKey($0), $0.id) }) { first, _ in first }
         let artists = former.isEmpty ? [:] : Dictionary(tracks.lazy.map { ($0.artist, $0.id) }) { first, _ in first }
         var seen = Set<PinIdentity>()
         pins = pins.compactMap { pin in
             var updated = pin
-            // If an anchor disappears, retain the same pin ID/order when its collection survives.
+            // If an anchor disappears or leaves its group, preserve the pin when that group survives.
             switch pin.target {
             case .album(let id):
-                if let old = former[id], let replacement = albums[AlbumKey(old)] {
+                if let old = former[id], index.identity(pin.target) != .album(AlbumKey(old)),
+                    let replacement = albums[AlbumKey(old)]
+                {
                     updated.target = .album(replacement)
                 }
             case .artist(let id):
-                if let old = former[id], let replacement = artists[old.artist] {
+                if let old = former[id], index.identity(pin.target) != .artist(old.artist),
+                    let replacement = artists[old.artist]
+                {
                     updated.target = .artist(replacement)
                 }
             default: break

@@ -267,7 +267,7 @@ public struct LibraryBackup: Sendable {
             candidate.restoreOrganization(
                 playlists: playlists, folders: manifest.folders,
                 favorites: Set(manifest.favorites.compactMap { mapping[$0] }),
-                order: manifest.songOrder)
+                order: manifest.songOrder, formerTracks: version >= 4 ? catalog.tracks : [])
             restored = candidate
         }
         return Preview(
