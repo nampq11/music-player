@@ -142,3 +142,118 @@ import Testing
     #expect(!manager.fileExists(atPath: store.artworkURL(for: song.id).path))
     #expect(try store.load().tracks.isEmpty)
 }
+
+@Test func auditClassifiesFilesWithoutChangingAnyStoredData() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStorage(at: root.appendingPathComponent("Library"))
+    let original = root.appendingPathComponent("Outside.wav")
+    let bytes = Data([1, 2, 3, 4])
+    let alternate = Data([5, 6, 7, 8])
+    try bytes.write(to: original)
+    func hash(_ char: Character) -> String { String(repeating: char, count: 64) }
+    let valid = catalogTrack("Same name", hash: hash("a"))
+    let alternateTrack = catalogTrack("Same name", hash: hash("c"))
+    let mismatch = catalogTrack("Changed", hash: hash("b"))
+    let missing = catalogTrack("Missing", hash: hash("d"))
+    let invalid = catalogTrack("Link", hash: hash("e"))
+    let changed = catalogTrack("Different size", hash: hash("f"))
+    let legacy = catalogTrack("Legacy")
+    let unreadable = catalogTrack("Read failure", hash: String(repeating: "1", count: 64))
+    var catalog = LibraryCatalog()
+    let all = [valid, alternateTrack, mismatch, missing, invalid, changed, legacy, unreadable]
+    for track in all { try catalog.insert(track) }
+    try catalog.createPlaylist(named: "Repeated", adding: [valid.id, valid.id], duplicates: .addAnyway)
+    try store.save(catalog)
+    let catalogBefore = try Data(contentsOf: store.index)
+    for track in [valid, mismatch, legacy, unreadable] {
+        try bytes.write(to: #require(store.audioURL(for: track)))
+    }
+    try alternate.write(to: #require(store.audioURL(for: alternateTrack)))
+    try Data([0]).write(to: #require(store.audioURL(for: changed)))
+    try FileManager.default.createSymbolicLink(at: #require(store.audioURL(for: invalid)), withDestinationURL: original)
+    let unindexed = store.music.appendingPathComponent("\(UUID()).wav")
+    try bytes.write(to: unindexed)
+    let alias = store.artwork.appendingPathComponent("\(UUID()).jpg")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: original)
+    try bytes.write(to: store.music.appendingPathComponent("unknown.txt"))
+
+    let light = try await store.audit(tracks: all)
+    #expect(
+        light.songs.map(\.status) == [
+            .sizeMatched, .sizeMatched, .sizeMatched, .missing, .invalid, .sizeChanged, .legacyUnverified, .sizeMatched,
+        ])
+    #expect(!light.verifiedContent)
+    let deep = try await store.audit(
+        tracks: all,
+        fingerprint: { url, count in
+            #expect(url.deletingLastPathComponent() == store.music)
+            #expect(url.lastPathComponent != invalid.fileName && url.lastPathComponent != legacy.fileName)
+            #expect(count == 4)
+            if url.lastPathComponent == unreadable.fileName { throw CocoaError(.fileReadNoPermission) }
+            let data = try Data(contentsOf: url)
+            let digest = data == bytes ? String(repeating: "a", count: 64) : String(repeating: "c", count: 64)
+            return (digest, Int64(data.count))
+        })
+    #expect(deep.verifiedContent)
+    #expect(
+        deep.songs.map(\.status) == [
+            .digestVerified, .digestVerified, .digestMismatch, .missing, .invalid, .sizeChanged, .legacyUnverified,
+            .invalid,
+        ])
+    #expect(deep.unindexed.count == 2)
+    #expect(deep.unindexed.first { $0.name == unindexed.lastPathComponent }?.isRegular == true)
+    #expect(deep.unindexed.first { $0.name == alias.lastPathComponent }?.isRegular == false)
+    #expect(try Data(contentsOf: original) == bytes && Data(contentsOf: unindexed) == bytes)
+    #expect(try Data(contentsOf: store.index) == catalogBefore)
+    #expect(try store.load() == catalog)
+}
+
+@Test func auditRejectsStaleSnapshotsCancellationAndMalformedCatalog() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStorage(at: root)
+    var catalog = LibraryCatalog()
+    let track = catalogTrack("Audit", hash: String(repeating: "a", count: 64))
+    try catalog.insert(track)
+    try store.save(catalog)
+    try Data([1, 2, 3, 4]).write(to: #require(store.audioURL(for: track)))
+    await #expect(throws: CancellationError.self) {
+        try await store.audit(tracks: catalog.tracks, fingerprint: { _, _ in throw CancellationError() })
+    }
+    let cancelled = Task { [tracks = catalog.tracks] in try await store.audit(tracks: tracks) }
+    cancelled.cancel()
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+    var updated = catalog
+    try updated.setMetadataOverrides(MetadataValues([.title: "Edited during audit"]), for: track.id)
+    let replacement = updated
+    await #expect(throws: CatalogError.staleAudit) {
+        try await store.audit(
+            tracks: catalog.tracks,
+            progress: { _, _ in
+                #expect(throws: Never.self) { try store.save(replacement) }
+            })
+    }
+    #expect(try store.load() == updated)
+    await #expect(throws: CatalogError.staleAudit) { try await store.audit(tracks: catalog.tracks) }
+    let db = try SQLiteConnection(at: store.index)
+    try db.execute("UPDATE tracks SET file_name='../../unowned.wav'")
+    let damaged = try Data(contentsOf: store.index)
+    await #expect(throws: CatalogError.invalidIndex) { try await store.audit(tracks: updated.tracks) }
+    #expect(try Data(contentsOf: store.index) == damaged)
+}
+
+@Test func auditRefusesReplacedLibraryDirectory() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStorage(at: root.appendingPathComponent("Library"))
+    let outside = root.appendingPathComponent("Outside", isDirectory: true)
+    try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+    try FileManager.default.removeItem(at: store.music)
+    try FileManager.default.createSymbolicLink(at: store.music, withDestinationURL: outside)
+    await #expect(throws: CatalogError.invalidIndex) { try await store.audit(tracks: []) }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
+}

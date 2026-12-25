@@ -31,13 +31,7 @@ enum SQLiteCatalogRows {
 
     static func load(_ database: Database, settings: Settings) throws -> LibraryCatalog {
         var snapshot = LibraryCatalog.Snapshot()
-        snapshot.tracks = try ordered(
-            database,
-            """
-            SELECT position, id, file_name, title, artist, album, duration, format, byte_count, sample_rate,
-                   codec, channels, bit_depth, estimated_bitrate, content_hash, artwork_available,
-                   album_tags, replay_gain, descriptive_tags, added_at, credits, metadata_overrides FROM tracks ORDER BY position
-            """, read: readTrack)
+        snapshot.tracks = try tracks(database)
         snapshot.folders = try ordered(database, "SELECT position, id, name, parent_id FROM folders ORDER BY position")
         {
             PlaylistFolder(id: try $0.uuid(1), name: try $0.text(2), parentID: try $0.optionalUUID(3))
@@ -69,6 +63,16 @@ enum SQLiteCatalogRows {
         snapshot.songOrder = settings.songOrder
         snapshot.activeListeningEventID = settings.activeEvent
         return try LibraryCatalog(snapshot: snapshot)
+    }
+
+    static func tracks(_ database: Database) throws -> [Track] {
+        try ordered(
+            database,
+            """
+            SELECT position, id, file_name, title, artist, album, duration, format, byte_count, sample_rate,
+                   codec, channels, bit_depth, estimated_bitrate, content_hash, artwork_available,
+                   album_tags, replay_gain, descriptive_tags, added_at, credits, metadata_overrides FROM tracks ORDER BY position
+            """, read: readTrack)
     }
 
     private static func readTrack(_ row: Row) throws -> Track {

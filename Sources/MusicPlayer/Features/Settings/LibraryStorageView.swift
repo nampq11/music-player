@@ -57,6 +57,15 @@ struct LibraryStorageView: View {
                 )
             }
             Section {
+                NavigationLink {
+                    LibraryAuditView()
+                } label: {
+                    Label("Check Library", systemImage: "checkmark.shield")
+                }
+            } footer: {
+                Text("Inspect the local catalog and files without repairing, deleting or rewriting anything.")
+            }
+            Section {
                 if request.tracks.isEmpty {
                     Text("No songs in the library.").foregroundStyle(.secondary)
                 } else {

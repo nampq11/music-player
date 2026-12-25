@@ -93,10 +93,20 @@ final class SQLiteConnection {
 
     private let handle: OpaquePointer
 
-    init(at url: URL, creating: Bool = false) throws {
-        let flags =
-            SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
-            | (creating ? SQLITE_OPEN_CREATE : 0)
+    enum OpenMode {
+        case existing, creating, readOnly
+
+        var flags: Int32 {
+            switch self {
+            case .existing: SQLITE_OPEN_READWRITE
+            case .creating: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+            case .readOnly: SQLITE_OPEN_READONLY
+            }
+        }
+    }
+
+    init(at url: URL, mode: OpenMode = .existing) throws {
+        let flags = mode.flags | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
         var connection: OpaquePointer?
         let status = sqlite3_open_v2(url.path, &connection, flags, nil)
         guard status == SQLITE_OK, let connection else {

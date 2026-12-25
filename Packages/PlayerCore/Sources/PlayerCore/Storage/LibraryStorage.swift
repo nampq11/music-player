@@ -5,7 +5,7 @@ public struct LibraryStorage: Sendable {
     public let root: URL
     public var music: URL { root.appendingPathComponent("Music", isDirectory: true) }
     public var artwork: URL { root.appendingPathComponent("Artwork", isDirectory: true) }
-    private let catalogStore: SQLiteCatalog
+    let catalogStore: SQLiteCatalog
     public var index: URL { catalogStore.index }
 
     public init(at root: URL) throws {

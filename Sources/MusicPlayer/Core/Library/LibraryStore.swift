@@ -186,6 +186,23 @@ final class LibraryStore {
 
     // MARK: - Storage and track removal
 
+    func auditLibrary(
+        verifyContent: Bool, progress: @MainActor @Sendable (Int, Int) -> Void
+    ) async throws -> LibraryAuditReport {
+        guard let storage else { throw CatalogError.invalidIndex }
+        guard !isImporting, !isRemovingTracks else { throw CatalogError.staleAudit }
+        let snapshot = tracks
+        let fingerprint: LibraryStorage.AuditFingerprint? =
+            verifyContent
+            ? { url, size in
+                try AudioImport.fingerprint(url, maximumBytes: size)
+            } : nil
+        let report = try await storage.audit(tracks: snapshot, fingerprint: fingerprint, progress: progress)
+        try Task.checkCancellation()
+        guard snapshot == tracks, !isImporting, !isRemovingTracks else { throw CatalogError.staleAudit }
+        return report
+    }
+
     func storageUsage(for tracks: [Track]) async throws -> LibraryStorageUsage {
         guard let storage else { throw CatalogError.invalidIndex }
         return try await storage.usage(for: tracks)

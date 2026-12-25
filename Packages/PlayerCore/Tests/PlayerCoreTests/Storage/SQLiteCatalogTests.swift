@@ -210,10 +210,10 @@ import Testing
     try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: destination)
     let name = "fixture.sqlite3"
     #expect(throws: CatalogError.storageUnavailable) {
-        _ = try SQLiteConnection(at: alias.appendingPathComponent(name), creating: true)
+        _ = try SQLiteConnection(at: alias.appendingPathComponent(name), mode: .creating)
     }
     #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent(name).path))
-    _ = try SQLiteConnection(at: destination.appendingPathComponent(name), creating: true)
+    _ = try SQLiteConnection(at: destination.appendingPathComponent(name), mode: .creating)
     #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent(name).path))
 }
 

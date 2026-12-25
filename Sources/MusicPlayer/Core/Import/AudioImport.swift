@@ -1,6 +1,7 @@
 import AVFoundation
 import AudioToolbox
 import CryptoKit
+import Darwin
 import Foundation
 import ImageIO
 import PlayerCore
@@ -257,8 +258,16 @@ enum AudioImport {
     }
 
     static func fingerprint(_ url: URL, maximumBytes: Int64? = nil) throws -> (String, Int64) {
-        let handle = try FileHandle(forReadingFrom: url)
+        // The final component must remain a regular file even if it changes after validation.
+        guard url.isFileURL else { throw Failure.unreadable }
+        let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { throw Failure.unreadable }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close() }
+        var fileInfo = stat()
+        guard fstat(descriptor, &fileInfo) == 0, (fileInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            throw Failure.unreadable
+        }
         var hash = SHA256()
         var count: Int64 = 0
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
