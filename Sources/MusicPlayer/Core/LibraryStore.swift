@@ -9,6 +9,7 @@ final class LibraryStore {
     private let storage: LibraryStorage?
     private(set) var isImporting = false
     private(set) var isRefreshingAlbumTags = false
+    private(set) var isRefreshingReplayGain = false
     var errorMessage: String?
 
     /// Playback checkpoints are stored in the library's container, beside its index.
@@ -129,6 +130,39 @@ final class LibraryStore {
     func removeImportedLyrics(for id: UUID) throws {
         guard let storage, tracks.contains(where: { $0.id == id }) else { throw CatalogError.notFound }
         try storage.removeLyrics(for: id)
+    }
+
+    func refreshReplayGainTags() async {
+        guard !isRefreshingReplayGain, let storage else { return }
+        let missing = tracks.filter { $0.replayGain == nil }
+        guard !missing.isEmpty else { return }
+        isRefreshingReplayGain = true
+        defer { isRefreshingReplayGain = false }
+        do {
+            let updates = try await Self.scanReplayGain(missing, storage: storage)
+            try Task.checkCancellation()
+            if !updates.isEmpty { try commit { $0.applyReplayGainTags(updates) } }
+            if updates.count < missing.count {
+                errorMessage = "Some stored files could not be read. Their ReplayGain tags can be refreshed later."
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @concurrent
+    private static func scanReplayGain(_ tracks: [Track], storage: LibraryStorage) async throws -> [UUID:
+        ReplayGainTags]
+    {
+        var updates: [UUID: ReplayGainTags] = [:]
+        for track in tracks {
+            try Task.checkCancellation()
+            guard let url = storage.readableAudioURL(for: track) else { continue }
+            updates[track.id] = try? ReplayGainTags.read(from: url)
+        }
+        return updates
     }
 
     func removeTrack(_ trackID: UUID) {

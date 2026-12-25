@@ -70,6 +70,7 @@ enum AudioImport {
                 let bits = Int(asbd?.mBitsPerChannel ?? 0)
                 let (digest, size) = try fingerprint(url)
                 let artwork = await saveThumbnail(metadata, to: artworkURL)
+                let replayGain = try? ReplayGainTags.read(from: url)
                 try Task.checkCancellation()
                 return Track(
                     id: id, fileName: url.lastPathComponent,
@@ -79,7 +80,7 @@ enum AudioImport {
                     sampleRate: rate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
                     codec: asbd.map { codecName($0.mFormatID) },
                     channels: channelCount > 0 ? channelCount : nil, bitDepth: bits > 0 ? bits : nil,
-                    contentHash: digest, artworkAvailable: artwork, albumTags: albumTags)
+                    contentHash: digest, artworkAvailable: artwork, albumTags: albumTags, replayGain: replayGain)
             } catch {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.removeItem(at: artworkURL)

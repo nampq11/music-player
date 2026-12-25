@@ -17,6 +17,8 @@ For music imported by earlier versions, open **Library → Settings → Refresh 
 
 For offline lyrics, open **Now Playing → More playback options → Lyrics**. The app shows supported embedded lyric text from the app-owned audio file. Open **Lyrics options → Import Lyrics File…** to associate a local .lrc file you are authorized to use; the app copies the selected bytes, leaving the original unchanged. Valid timestamps highlight the corresponding lines, while untimed text is readable without inferred timing. Supported file encodings are UTF-8 (optional BOM) and UTF-16 with BOM; oversized, unsupported and empty files show a readable error. Remove the imported lyric file to return to embedded lyrics. No lyrics are fetched online.
 
+**Settings → ReplayGain (attenuation only)** is Off by default. Track or Album reduces level using supported local ReplayGain tags (ordinary ID3 TXXX and FLAC Vorbis comments); the other gain is used if the selected one is missing. Missing gains use unity. Quieter tracks cannot be boosted, and other tagging formats such as M4A freeform tags are not supported. Use **Refresh ReplayGain Tags** for earlier imports. No audio bytes or system volume settings are changed.
+
 ## Ubuntu 24.04: build and deploy
 
 The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance device. Use Swift 6.4, xtool 1.26.0 and the matching iOS SDK. The SDK is a build input; the IDE and xcodebuild are not used.
@@ -93,7 +95,8 @@ Before shipping on the target phone:
 - [ ] Open Lyrics on tracks with authorized embedded text, timed and untimed .lrc files, and no lyrics. Verify association persists offline, malformed input leaves the prior association intact, seeking/repeating/changing songs highlights only supplied times, VoiceOver reads the current-line state, and removal does not affect the original audio or selected lyric file.
 - [ ] Lock the display. Test an interruption with and without an end notification, manual recovery, wired disconnect without speaker leakage, Bluetooth and AirPlay changes, and sleep timer expiry while locked.
 - [ ] Check VoiceOver, large Dynamic Type, Reduce Motion, light/dark appearance, native tab minimization, persistent mini player, search and queue presentation, responsiveness, storage failure, peak memory on a large embedded cover and sustained energy on a representative library.
+- [ ] With authorized tagged and untagged files, test ReplayGain Off, Track and Album, including positive requested gain, missing/malformed tags, mode persistence, transitions, system volume, remote commands and speaker, wired, Bluetooth and AirPlay routes. Confirm available attenuation, not full normalization; record actual device measurements/limitations and check original bytes.
 
-There is no verified gapless, ReplayGain, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
+ReplayGain attenuation requires physical output verification. There is no verified gapless, full loudness normalization, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
 
 [Product](docs/PRODUCT.md) · [Architecture and engine decision](docs/DESIGN.md) · [Security](docs/SECURITY.md) · [Development instructions](AGENTS.md)

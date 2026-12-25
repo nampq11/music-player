@@ -15,7 +15,7 @@ A standalone local music player for people who own or are authorized to use thei
 - Show offline lyrics already embedded in an authorized track or associated from a selected local .lrc file. Highlight supplied timing only; never fetch, infer or generate missing lyric text.
 - Start any nonempty collection with Play All or Shuffle All. Play All starts at the first displayed song; Shuffle All randomizes every occurrence and can be undone without changing the collection. Both retain the repeat setting.
 - Maintain editable local playlists, favorites, recent songs (distinct) and history (repeated playback starts). Keep the newest 500 events. Clearing history also clears recents without changing playlists or audio.
-- Present factual container/codec properties and the negotiated audio-session rate. No optional processing is enabled. Do not promise gapless transitions, normalization, EQ, bit-perfect output or improved sound without verification.
+- Present factual container/codec properties and the negotiated audio-session rate. Optional ReplayGain attenuation is disabled by default; when enabled, reduce playback volume from supported track or album metadata without boosting quieter songs or changing stored audio. Do not promise full normalization, gapless transitions, EQ, bit-perfect output or improved sound without verification.
 
 ## Acceptance
 

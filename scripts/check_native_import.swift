@@ -204,6 +204,7 @@ struct NativeImportCheck {
         try require(track.sampleRate == 44_100 && track.channels == 1 && track.bitDepth == 16, "PCM format")
         try require(abs(track.duration - 0.1) <= 1 / 44_100.0 && track.byteCount == bytes.count, "source length")
         try require(track.albumTags == AlbumTags(), "untagged local file was inspected")
+        try require(track.replayGain == ReplayGainTags(), "untagged ReplayGain header was inspected")
         try require(track.title == "Source" && track.contentHash?.count == 64, "title fallback and fingerprint")
 
         var catalog = try storage.load()
@@ -243,15 +244,17 @@ struct NativeImportCheck {
         for (frame, text) in [
             ("TALB", "Two Discs"), ("TPE1", "Guest"), ("TPE2", "Collection"),
             ("TRCK", "03/12"), ("TPOS", "2/2"),
+            ("TXXX", "REPLAYGAIN_TRACK_GAIN\0-6.0 dB"),
+            ("TXXX", "REPLAYGAIN_TRACK_PEAK\u{0}1.05"),
         ] {
             let value = [UInt8(0)] + Array(text.utf8)  // Latin-1 text frame
             tags.append(contentsOf: frame.utf8)
             tags.append(contentsOf: [0, 0, 0, UInt8(value.count), 0, 0])
             tags.append(contentsOf: value)
         }
-        // The complete tag fits in one synchsafe byte.
-        try require(tags.count < 128, "fixture tag too large")
-        var bytes = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, UInt8(tags.count)])
+        // The complete tag fits in two synchsafe bytes.
+        try require(tags.count < 16_384, "fixture tag too large")
+        var bytes = Data([73, 68, 51, 3, 0, 0, 0, 0, UInt8(tags.count >> 7), UInt8(tags.count & 127)])
         bytes.append(tags)
         let silentFrame = Data([0xff, 0xfb, 0x90, 0x00]) + Data(repeating: 0, count: 413)
         for _ in 0..<8 { bytes.append(silentFrame) }
@@ -261,6 +264,7 @@ struct NativeImportCheck {
         let expected = AlbumTags(artist: "Collection", disc: 2, track: 3)
         try require(imported.artist == "Guest" && imported.album == "Two Discs", "performer and album")
         try require(imported.albumTags == expected, "ID3 album artist, disc and track")
+        try require(imported.replayGain == ReplayGainTags(trackGain: -6, trackPeak: 1.05), "ID3 ReplayGain metadata")
         try FileManager.default.removeItem(at: source)  // Refresh must need only the app-owned copy.
         let refreshed = try await AudioImport.refreshAlbumTags(for: [imported], storage: storage)
         try require(refreshed[imported.id] == expected, "refresh from owned copy")
