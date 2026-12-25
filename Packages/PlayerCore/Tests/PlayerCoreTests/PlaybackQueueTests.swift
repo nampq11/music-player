@@ -741,3 +741,38 @@ func enqueueIntoAnEmptyQueueSelectsOnlyTheFirstOccurrence(_ placement: QueuePlac
     let afterReorder = queue.clearKeepingCurrent(ifMatching: confirmed)
     #expect(!afterReorder && queue.entries.count == 3)
 }
+
+@Test func naturalAutoplayNeverGrowsTheQueueOrOverridesManualOccurrencesOrRepeat() throws {
+    let manual = [track("A"), track("B"), track("C")]
+    let suggestions = [track("First suggestion"), track("Second suggestion")]
+    var queue = PlaybackQueue()
+    queue.startCollection(manual, shuffled: false)
+    let manualIDs = queue.entries.map(\.id)
+    #expect(queue.continueWithAutoplay(suggestions[0]) == false)
+    _ = queue.selectEntry(manualIDs[2])
+    queue.cycleRepeatMode()
+    #expect(queue.continueWithAutoplay(suggestions[0]) == false)
+    queue.cycleRepeatMode()
+    #expect(queue.continueWithAutoplay(suggestions[0]) == false)
+    queue.cycleRepeatMode()
+    #expect(queue.continueWithAutoplay(suggestions[0]) == true)
+    #expect(queue.entries.last?.isAutoplay == true)
+    #expect(queue.current == suggestions[0])
+    #expect(queue.continueWithAutoplay(suggestions[0]) == false)
+    for i in 0..<120 {
+        #expect(queue.continueWithAutoplay(suggestions[(i + 1) % 2]) == true)
+        #expect(queue.entries.count == manual.count + 1)
+    }
+    let deliberate = track("Queued manually")
+    queue.enqueue([deliberate], at: .next)
+    #expect(queue.continueWithAutoplay(suggestions[1]) == false)
+    #expect(queue.advanceAfterEnd() == deliberate)
+    #expect(queue.continueWithAutoplay(suggestions[1]) == true)
+    #expect(Array(queue.entries.prefix(3).map(\.id)) == manualIDs)
+    #expect(queue.entries[3].track == deliberate && !queue.entries[3].isAutoplay)
+    queue.reconcile(with: manual + suggestions + [deliberate])
+    let data = try JSONEncoder().encode(PlaybackBookmark(queue: queue, position: 5))
+    let restored = try JSONDecoder().decode(PlaybackBookmark.self, from: data).restore(
+        using: manual + suggestions + [deliberate])
+    #expect(restored.queue.entries == queue.entries && restored.position == 5)
+}

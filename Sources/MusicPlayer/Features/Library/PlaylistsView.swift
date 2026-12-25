@@ -108,6 +108,13 @@ struct PlaylistsView: View {
             collectionRow(.favorites, count: library.favoriteIDs.count)
             Divider().accessibilityHidden(true)
             collectionRow(.recent, count: Set(library.history.lazy.map(\.trackID)).count)
+            Divider().accessibilityHidden(true)
+            NavigationLink {
+                SmartPlaylistsView()
+            } label: {
+                Label("Smart Playlists", systemImage: "music.note.list")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
         }
     }
 

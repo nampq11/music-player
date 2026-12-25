@@ -92,7 +92,9 @@ struct PlaybackQueueView: View {
 
     private var emptyTailMessage: LocalizedStringKey {
         switch playback.queue.repeatMode {
-        case .off: "No more songs in the queue."
+        case .off:
+            playback.autoplayEnabled && !playback.autoplaySuspended
+                ? "Autoplay will look for another local song." : "No more songs in the queue."
         case .all: "The queue will repeat from the beginning."
         case .one: "This song will repeat."
         }
@@ -188,6 +190,9 @@ private struct QueueRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: entry.track.title).font(isCurrent ? .headline : .body)
                     Text(verbatim: entry.track.artist).font(.subheadline).foregroundStyle(.secondary)
+                    if entry.isAutoplay {
+                        Label("Autoplay", systemImage: "infinity").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 0)
                 if isCurrent, showsCurrentMarker, !typeSize.isAccessibilitySize {
@@ -347,6 +352,10 @@ struct SettingsView: View {
                     Text("Fresh").tag(ShuffleMode.fresh)
                 }
                 SleepTimerMenu()
+                Toggle(isOn: Binding(get: { playback.autoplayEnabled }, set: playback.setAutoplay)) {
+                    Text("Local Autoplay")
+                    Text("When the queue finishes, suggest another song from this library.")
+                }
                 NavigationLink("Playback Queue") { PlaybackQueueView() }
                 NavigationLink("Audio Information") { AudioInformationView() }
             } header: {

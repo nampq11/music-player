@@ -26,6 +26,13 @@ final class LibraryStore {
     var favoriteIDs: Set<UUID> { catalog.favoriteIDs }
     var hiddenTrackIDs: Set<UUID> { catalog.hiddenTrackIDs }
     var history: [PlayEvent] { catalog.history }
+    var smartPlaylists: [SmartPlaylist] { catalog.smartPlaylists }
+    var collectionSnapshot: LibraryCatalog { catalog }
+    func saveSmartPlaylist(_ playlist: SmartPlaylist, replacing original: SmartPlaylist?) throws {
+        guard smartPlaylists.first(where: { $0.id == playlist.id }) == original else { throw CatalogError.notFound }
+        try commit { try $0.saveSmartPlaylist(playlist) }
+    }
+    func deleteSmartPlaylist(_ id: UUID) { edit { $0.deleteSmartPlaylist(id) } }
     var recentlyPlayed: [Track] { catalog.recentlyPlayed }
 
     init() {

@@ -53,6 +53,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     private var listeningArchive = ListeningArchive()
     public private(set) var activeListeningEventID: UUID?
     public private(set) var pins: [LibraryPin] = []
+    public private(set) var smartPlaylists: [SmartPlaylist] = []
     public var songOrder: SongOrder?
     public static let historyLimit = 500
     private let version = 1
@@ -60,7 +61,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders, hiddenTrackIDs, listeningArchive, activeListeningEventID
+        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders, hiddenTrackIDs, listeningArchive, activeListeningEventID, smartPlaylists
     }
 
     public init(from decoder: Decoder) throws {
@@ -82,6 +83,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
                 try fields.decodeIfPresent(ListeningArchive.self, forKey: .listeningArchive) ?? ListeningArchive()
             activeListeningEventID = try fields.decodeIfPresent(UUID.self, forKey: .activeListeningEventID)
             songOrder = try fields.decodeIfPresent(SongOrder.self, forKey: .songOrder)
+            smartPlaylists = try fields.decodeIfPresent([SmartPlaylist].self, forKey: .smartPlaylists) ?? []
             pins = try fields.decodeIfPresent([LibraryPin].self, forKey: .pins) ?? []
         } else {
             tracks = try decoder.singleValueContainer().decode([Track].self).map(\.migratedFromLegacyArray)
@@ -90,6 +92,8 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         guard ids.count == tracks.count, tracks.allSatisfy(Self.validTrack),
             Set(tracks.map { $0.fileName.lowercased() }).count == tracks.count,
             favoriteIDs.isSubset(of: ids), hiddenTrackIDs.isSubset(of: ids),
+            Set(smartPlaylists.map(\.id)).count == smartPlaylists.count,
+            Set(smartPlaylists.map { Self.nameKey($0.name) }).count == smartPlaylists.count,
             Set(playlists.map(\.id)).count == playlists.count,
             playlists.allSatisfy({ playlist in
                 Self.isValidName(playlist.name) && playlist.hasValidMembership(in: ids)
@@ -105,7 +109,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             activeListeningEventID.map({ $0 == history.first?.id && history.first?.measuredDays != nil }) ?? true
         else { throw CatalogError.invalidIndex }
         if !pins.isEmpty {
-            let index = PinIndex(tracks: tracks, playlists: playlists)
+            let index = PinIndex(tracks: tracks, playlists: playlists, smartPlaylists: smartPlaylists)
             let identities = pins.compactMap { index.identity($0.target) }
             guard Set(pins.map(\.id)).count == pins.count,
                 identities.count == pins.count, Set(identities).count == pins.count
@@ -249,6 +253,24 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         activeListeningEventID = nil
     }
 
+    public mutating func saveSmartPlaylist(_ playlist: SmartPlaylist) throws {
+        guard
+            !smartPlaylists.contains(where: {
+                $0.id != playlist.id && Self.nameKey($0.name) == Self.nameKey(playlist.name)
+            })
+        else { throw CatalogError.duplicateName }
+        if let index = smartPlaylists.firstIndex(where: { $0.id == playlist.id }) {
+            smartPlaylists[index] = playlist
+        } else {
+            smartPlaylists.append(playlist)
+        }
+    }
+
+    public mutating func deleteSmartPlaylist(_ id: UUID) {
+        smartPlaylists.removeAll { $0.id == id }
+        pins.removeAll { $0.target == .smart(.saved(id)) }
+    }
+
     public mutating func createPlaylist(named name: String, in folderID: UUID? = nil, adding trackIDs: [UUID] = []) throws {
         try requireFolder(folderID)
         let name = try acceptedName(name, excluding: nil)
@@ -315,18 +337,18 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     public func isPinned(_ target: LibraryPinTarget) -> Bool {
         switch target {
-        case .song, .playlist, .favorites, .recent:
+        case .song, .playlist, .favorites, .recent, .smart:
             return pins.contains { $0.target == target }
         case .album, .artist:
             guard !pins.isEmpty else { return false }
-            let index = PinIndex(tracks: tracks, playlists: playlists)
+            let index = PinIndex(tracks: tracks, playlists: playlists, smartPlaylists: smartPlaylists)
             guard let identity = index.identity(target) else { return false }
             return pins.contains { index.identity($0.target) == identity }
         }
     }
 
     public mutating func setPinned(_ pinned: Bool, target: LibraryPinTarget) throws {
-        let index = PinIndex(tracks: tracks, playlists: playlists)
+        let index = PinIndex(tracks: tracks, playlists: playlists, smartPlaylists: smartPlaylists)
         guard let identity = index.identity(target) else { throw CatalogError.notFound }
         if let existing = pins.firstIndex(where: { index.identity($0.target) == identity }) {
             if !pinned { pins.remove(at: existing) }
@@ -345,7 +367,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     private mutating func reconcilePins(removed: [Track] = []) {
         guard !pins.isEmpty else { return }
-        let index = PinIndex(tracks: tracks, playlists: playlists)
+        let index = PinIndex(tracks: tracks, playlists: playlists, smartPlaylists: smartPlaylists)
         let former = Dictionary(uniqueKeysWithValues: removed.map { ($0.id, $0) })
         let albums = former.isEmpty ? [:] : Dictionary(tracks.lazy.map { (AlbumKey($0), $0.id) }) { first, _ in first }
         let artists = former.isEmpty ? [:] : Dictionary(tracks.lazy.map { ($0.artist, $0.id) }) { first, _ in first }

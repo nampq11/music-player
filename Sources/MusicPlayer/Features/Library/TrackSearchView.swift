@@ -222,7 +222,9 @@ private struct TrackSearchSurface<Content: View>: View {
 
     var body: some View {
         let query = TrackQuery(text: text, filters: options.filters ?? [], sort: sort)
-        let request = TrackSearchRequest(query: query, tracks: tracks, favorites: library.favoriteIDs, grouped: grouped)
+        // Favoriting a result must not dismiss or recompute an unrelated search.
+        let favorites = sort == .favorites || options.favoritesOnly ? library.favoriteIDs : []
+        let request = TrackSearchRequest(query: query, tracks: tracks, favorites: favorites, grouped: grouped)
         let immediate = !query.isFiltered && (sort == .relevance || sort == .collection)
         Group {
             if query.textIsTooLong {

@@ -8,6 +8,7 @@ public enum LibraryPinTarget: Codable, Hashable, Sendable {
     case playlist(UUID)
     case favorites
     case recent
+    case smart(SmartCollectionID)
 }
 
 public struct LibraryPin: Identifiable, Codable, Equatable, Sendable {
@@ -23,13 +24,17 @@ enum PinIdentity: Hashable {
     case playlist(UUID)
     case favorites
     case recent
+    case smart(SmartCollectionID)
 }
 
 struct PinIndex {
     let tracks: [UUID: Track]
     let playlists: Set<UUID>
 
-    init(tracks: [Track], playlists: [Playlist]) {
+    let smartPlaylists: Set<UUID>
+
+    init(tracks: [Track], playlists: [Playlist], smartPlaylists: [SmartPlaylist]) {
+        self.smartPlaylists = Set(smartPlaylists.map(\.id))
         self.tracks = Dictionary(uniqueKeysWithValues: tracks.lazy.map { ($0.id, $0) })
         self.playlists = Set(playlists.map(\.id))
     }
@@ -44,6 +49,11 @@ struct PinIndex {
             tracks[id].map { .artist($0.artist) }
         case .playlist(let id):
             playlists.contains(id) ? .playlist(id) : nil
+        case .smart(let collection):
+            switch collection {
+            case .builtIn: .smart(collection)
+            case .saved(let id): smartPlaylists.contains(id) ? .smart(collection) : nil
+            }
         case .favorites:
             .favorites
         case .recent:

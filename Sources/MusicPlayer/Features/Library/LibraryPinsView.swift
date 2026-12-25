@@ -19,6 +19,7 @@ private struct PinPresentation: Identifiable {
         case song(UUID)
         case collection(CollectionKind)
         case playlist(UUID)
+        case smart(SmartCollectionID)
     }
 
     let id: UUID
@@ -34,6 +35,7 @@ private struct PinPresentation: Identifiable {
         // One lookup per track/playlist and pin; never search the catalog again for every tile.
         let tracks = Dictionary(uniqueKeysWithValues: library.tracks.lazy.map { ($0.id, $0) })
         let playlists = Dictionary(uniqueKeysWithValues: library.playlists.lazy.map { ($0.id, $0) })
+        let smartNames = Dictionary(uniqueKeysWithValues: library.smartPlaylists.map { ($0.id, $0.name) })
         return library.pins.compactMap { pin in
             switch pin.target {
             case .song(let id):
@@ -57,6 +59,16 @@ private struct PinPresentation: Identifiable {
                 return Self(
                     id: pin.id, title: playlist.name, subtitle: "Playlist", symbol: "music.note.list",
                     artwork: nil, destination: .playlist(id))
+            case .smart(let collection):
+                let title: String?
+                switch collection {
+                case .builtIn(let kind): title = kind.title
+                case .saved(let id): title = smartNames[id]
+                }
+                guard let title else { return nil }
+                return Self(
+                    id: pin.id, title: title, subtitle: "Smart playlist", symbol: "music.note.list",
+                    artwork: nil, destination: .smart(collection))
             case .favorites, .recent:
                 let kind: CollectionKind = pin.target == .favorites ? .favorites : .recent
                 return Self(
@@ -130,6 +142,12 @@ struct LibraryPinsStrip: View {
         case .collection(let kind):
             NavigationLink {
                 SongCollection(kind: kind)
+            } label: {
+                PinLabel(item: item)
+            }
+        case .smart(let collection):
+            NavigationLink {
+                SmartPlaylistDetail(id: collection)
             } label: {
                 PinLabel(item: item)
             }

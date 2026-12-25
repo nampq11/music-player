@@ -11,8 +11,10 @@ public enum QueuePlacement: Sendable {
 public struct QueueEntry: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let track: Track
+    public let isAutoplay: Bool
 
-    init(_ track: Track, id: UUID = UUID()) {
+    init(_ track: Track, id: UUID = UUID(), isAutoplay: Bool = false) {
+        self.isAutoplay = isAutoplay
         self.id = id
         self.track = track
     }
@@ -123,6 +125,23 @@ public struct PlaybackQueue: Sendable {
         repeatMode == .one ? current : next()
     }
 
+    /// Start exactly one recommendation at natural exhaustion; preserve every manual occurrence and its baseline order.
+    @discardableResult
+    public mutating func continueWithAutoplay(_ track: Track) -> Bool {
+        guard let index = currentIndex, index == entries.count - 1, repeatMode == .off,
+            entries[index].track.id != track.id
+        else { return false }
+        if let index = entries.firstIndex(where: \.isAutoplay) {
+            let previous = entries.remove(at: index)
+            unshuffledOrder?.removeAll { $0 == previous.id }
+        }
+        let entry = QueueEntry(track, isAutoplay: true)
+        entries.append(entry)
+        unshuffledOrder?.append(entry.id)
+        currentIndex = entries.count - 1
+        return true
+    }
+
     public mutating func cycleRepeatMode() {
         switch repeatMode {
         case .off: repeatMode = .all
@@ -193,7 +212,9 @@ public struct PlaybackQueue: Sendable {
         let catalog = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let start = currentIndex ?? 0
         let next = entries[start...].first { catalog[$0.track.id] != nil }?.id
-        entries = entries.compactMap { entry in catalog[entry.track.id].map { QueueEntry($0, id: entry.id) } }
+        entries = entries.compactMap { entry in
+            catalog[entry.track.id].map { QueueEntry($0, id: entry.id, isAutoplay: entry.isAutoplay) }
+        }
         let available = Set(entries.map(\.id))
         unshuffledOrder?.removeAll { !available.contains($0) }
         if entries.isEmpty { unshuffledOrder = nil }
@@ -211,6 +232,7 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
     private struct Reference: Codable, Equatable, Sendable {
         let id: UUID
         let trackID: UUID
+        let autoplay: Bool?
     }
 
     // The store refuses a snapshot that declares another version before reading the rest of it.
@@ -227,7 +249,7 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
     public init(queue: PlaybackQueue, position: Double, generation: UUID = UUID()) {
         version = Self.currentVersion
         self.generation = generation
-        entries = queue.entries.map { Reference(id: $0.id, trackID: $0.track.id) }
+        entries = queue.entries.map { Reference(id: $0.id, trackID: $0.track.id, autoplay: $0.isAutoplay ? true : nil) }
         selected = queue.currentEntryID
         originalOrder = queue.unshuffledOrder
         repeatMode = queue.repeatMode
@@ -240,11 +262,14 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
         let ids = Set(entries.map(\.id))
         guard version == Self.currentVersion else { throw CatalogError.unknownVersion }
         guard ids.count == entries.count, seconds.isFinite, seconds >= 0,
+            entries.lazy.filter({ $0.autoplay == true }).prefix(2).count <= 1,
             selected.map(ids.contains) ?? entries.isEmpty,
             originalOrder.map({ !$0.isEmpty && $0.count == ids.count && Set($0) == ids }) ?? true
         else { throw CocoaError(.fileReadCorruptFile) }
         let catalog = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let known = entries.compactMap { ref in catalog[ref.trackID].map { QueueEntry($0, id: ref.id) } }
+        let known = entries.compactMap { ref in
+            catalog[ref.trackID].map { QueueEntry($0, id: ref.id, isAutoplay: ref.autoplay == true) }
+        }
         let available = Set(known.map(\.id))
         let index = entries.firstIndex { $0.id == selected } ?? 0
         let current = entries[index...].first { available.contains($0.id) }?.id ?? known.last?.id
