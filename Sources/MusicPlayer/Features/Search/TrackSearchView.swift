@@ -359,7 +359,7 @@ struct SearchView: View {
             .listStyle(.plain)
             .listSectionSpacing(.compact)
         }
-        .modifier(LibraryRootTitle(title: "Search"))
+        .modifier(RootNavigationTitle(title: "Search"))
     }
 
     @ViewBuilder private var recentSearches: some View {

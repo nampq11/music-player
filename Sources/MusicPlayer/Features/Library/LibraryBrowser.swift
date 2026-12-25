@@ -63,7 +63,7 @@ struct LibraryBrowser: View {
                 }
             }
         }
-        .modifier(LibraryRootTitle(title: "Library"))
+        .modifier(RootNavigationTitle(title: "Library"))
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {

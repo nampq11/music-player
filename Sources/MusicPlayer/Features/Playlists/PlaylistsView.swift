@@ -27,7 +27,7 @@ struct PlaylistsView: View {
             }
         }
         .buttonStyle(.plain)
-        .modifier(LibraryRootTitle(title: folder?.name ?? "Playlists"))
+        .modifier(RootNavigationTitle(title: folder?.name ?? "Playlists"))
         .toolbar {
             if folderID == nil || folder != nil {
                 ToolbarItem(placement: .topBarTrailing) {
