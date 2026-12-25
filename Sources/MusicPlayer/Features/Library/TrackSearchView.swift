@@ -81,6 +81,7 @@ private struct SearchOptionsEditor: View {
     }
 
     var body: some View {
+        let validFilters = options.filters != nil
         NavigationStack {
             Form {
                 Picker("Sort by", selection: $sort) {
@@ -109,7 +110,7 @@ private struct SearchOptionsEditor: View {
                         DatePicker("Import date", selection: $options.date, displayedComponents: .date)
                     }
                 }
-                if options.filters == nil {
+                if !validFilters {
                     Text(
                         "Use a four-digit year, valid tag names, and nonnegative seconds with minimum no greater than maximum."
                     )
@@ -125,7 +126,7 @@ private struct SearchOptionsEditor: View {
                     Button("Apply") {
                         apply(options, sort)
                         dismiss()
-                    }.disabled(options.filters == nil)
+                    }.disabled(!validFilters)
                 }
             }
         }

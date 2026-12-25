@@ -46,7 +46,7 @@ struct PlaylistsView: View {
                 if creatingFolder {
                     library.createFolder(named: name, in: folderID)
                 } else {
-                    _ = library.createPlaylist(named: name, in: folderID)
+                    library.createPlaylist(named: name, in: folderID)
                 }
             }
             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

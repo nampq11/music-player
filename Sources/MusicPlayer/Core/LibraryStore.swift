@@ -233,15 +233,8 @@ final class LibraryStore {
 
     func setHidden(_ hidden: Bool, trackID: UUID) { edit { try $0.setHidden(hidden, trackID: trackID) } }
     func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }
-    @discardableResult
-    func createPlaylist(named name: String, in folderID: UUID? = nil) -> UUID? {
-        do {
-            try commit { try $0.createPlaylist(named: name, in: folderID) }
-            return catalog.playlists.last?.id
-        } catch {
-            errorMessage = error.localizedDescription
-            return nil
-        }
+    func createPlaylist(named name: String, in folderID: UUID? = nil) {
+        edit { try $0.createPlaylist(named: name, in: folderID) }
     }
     func createPlaylist(named name: String, adding trackIDs: [UUID]) throws {
         try commit { try $0.createPlaylist(named: name, adding: trackIDs) }

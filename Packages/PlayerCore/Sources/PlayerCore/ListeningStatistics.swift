@@ -21,6 +21,8 @@ public struct ListeningTotal: Codable, Equatable, Sendable {
         if let date = other.lastPlayed, lastPlayed.map({ $0 < date }) ?? true { lastPlayed = date }
     }
 
+    fileprivate var rank: (seconds: Double, plays: Int) { (listenedSeconds, plays) }
+
     var isValid: Bool {
         (0...1_000_000_000_000).contains(plays) && (0...plays).contains(unmeasuredPlays)
             && listenedSeconds.isFinite && (0...1_000_000_000_000).contains(listenedSeconds)
@@ -113,9 +115,9 @@ struct ListeningArchive: Codable, Equatable, Sendable {
     mutating func removeTracks(_ ids: Set<UUID>) {
         for id in ids { lifetime.removeValue(forKey: id) }
         if lifetime.isEmpty { compactedThrough = nil }
-        for day in Array(days.keys) {
-            days[day] = days[day]?.filter { !ids.contains($0.key) }
-            if days[day]?.isEmpty == true { days.removeValue(forKey: day) }
+        days = days.compactMapValues { totals in
+            let remaining = totals.filter { !ids.contains($0.key) }
+            return remaining.isEmpty ? nil : remaining
         }
     }
 
@@ -155,8 +157,13 @@ public struct ListeningReport: Sendable {
     init(history: [PlayEvent], archive: ListeningArchive, interval: DateInterval?) {
         self.interval = interval
         let range = ListeningPeriod.days(in: interval)
-        hasPeriodDetail =
-            !(range.map { range in archive.compactedThrough.map { $0 >= range.lowerBound } ?? false } ?? false)
+        if let range, let compactedThrough = archive.compactedThrough, compactedThrough >= range.lowerBound {
+            hasPeriodDetail = false
+            tracks = [:]
+            total = ListeningTotal()
+            return
+        }
+        hasPeriodDetail = true
         var totals = interval == nil ? archive.lifetime : [:]
         for (day, rows) in archive.days where range?.contains(day) ?? true {
             for (track, total) in rows { totals[track, default: ListeningTotal()].add(total) }
@@ -166,7 +173,7 @@ public struct ListeningReport: Sendable {
                 if range?.contains(day) ?? true { totals[event.trackID, default: ListeningTotal()].add(value) }
             }
         }
-        tracks = hasPeriodDetail ? totals : [:]
+        tracks = totals
         total = tracks.values.reduce(into: ListeningTotal()) { $0.add($1) }
     }
 
@@ -174,8 +181,7 @@ public struct ListeningReport: Sendable {
         library.filter { tracks[$0.id] != nil }.sorted { lhs, rhs in
             let left = tracks[lhs.id, default: ListeningTotal()]
             let right = tracks[rhs.id, default: ListeningTotal()]
-            if left.listenedSeconds != right.listenedSeconds { return left.listenedSeconds > right.listenedSeconds }
-            if left.plays != right.plays { return left.plays > right.plays }
+            if left.rank != right.rank { return left.rank > right.rank }
             if lhs.title != rhs.title { return lhs.title < rhs.title }
             return lhs.id.uuidString < rhs.id.uuidString
         }
@@ -231,10 +237,7 @@ extension ListeningReport {
             albums[AlbumKey(track), default: ListeningTotal()].add(total)
         }
         func ranked(_ a: Group, _ b: Group) -> Bool {
-            if a.total.listenedSeconds != b.total.listenedSeconds {
-                return a.total.listenedSeconds > b.total.listenedSeconds
-            }
-            if a.total.plays != b.total.plays { return a.total.plays > b.total.plays }
+            if a.total.rank != b.total.rank { return a.total.rank > b.total.rank }
             return (a.name, a.subtitle ?? "") < (b.name, b.subtitle ?? "")
         }
         return (

@@ -48,7 +48,8 @@ struct SmartPlaylistDetail: View {
         let recipe: Recipe
         let listening: ListeningLibrary
 
-        func evaluate() throws -> [Track] {
+        @concurrent
+        func evaluate() async throws -> [Track] {
             switch recipe {
             case .builtIn(let kind): try listening.songs(for: kind)
             case .saved(let playlist): try listening.songs(for: playlist)
@@ -122,11 +123,7 @@ struct SmartPlaylistDetail: View {
             }
         }
         .task(id: request) {
-            let task = Task.detached(priority: .userInitiated) { try request.evaluate() }
-            if let songs = try? await withTaskCancellationHandler(
-                operation: { try await task.value }, onCancel: { task.cancel() }),
-                !Task.isCancelled
-            {
+            if let songs = try? await request.evaluate(), !Task.isCancelled {
                 result = (request, songs)
             }
         }
