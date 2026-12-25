@@ -19,7 +19,7 @@ Library keeps the saved sort preference, uses artwork-first adaptive album tiles
 
 The app declares the system launch screen in its bundle configuration, as required by the iOS 27 SDK. Apple-runner verification requires both device and simulator executables to record their actual selected SDK and the iOS 18.0 deployment target; the portable read-only bundle check also works on Ubuntu.
 
-The simulator smoke captures empty and populated library previews in light and dark appearance using only a disposable silent fixture and paused checkpoint. A required CPU-only Vision text check recognizes the selected synthetic track title in the bottom quarter of both populated previews; the selected track sorts first, outside that region. This catches a missing mini player but is not a comprehensive visual comparison or device accessibility/audio verification.
+The simulator smoke captures empty and populated library previews in light and dark appearance using only a disposable silent fixture and paused checkpoint. A required local Tesseract OCR check recognizes the selected synthetic track title in the bottom quarter of both populated previews; the selected track sorts first, outside that region. Apple Vision failed on the hosted macOS VM even in CPU-only mode, so the verification uses Tesseract without adding an app dependency. This catches a missing mini player but is not a comprehensive visual comparison or device accessibility/audio verification.
 
 ## Storage and invariants
 

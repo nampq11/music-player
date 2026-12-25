@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Check project configuration or the SDK recorded in an xtool app bundle."""
+"""Check project configuration, an xtool app bundle, or simulator previews."""
 import argparse
+import csv
 from pathlib import Path
 import plistlib
 import re
 import struct
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,9 +68,31 @@ def check_app_sdk(app: Path, expected_sdk: str, simulator: bool) -> None:
     print(f"Verified Mach-O platform {platform}, minimum {minimum_text}, SDK {sdk_text}.")
 
 
+def check_preview(image: Path) -> None:
+    """Recognize the selected fixture title only in the bottom quarter."""
+    output = subprocess.check_output(
+        ["tesseract", str(image), "stdout", "-l", "eng", "--psm", "11", "tsv"],
+        text=True, timeout=30,
+    )
+    rows = list(csv.DictReader(output.splitlines(), delimiter="\t"))
+    if not rows or rows[0]["level"] != "1":
+        raise ValueError(f"No recognized image geometry in {image.name}")
+    bottom = int(rows[0]["height"]) * 0.75
+    words = [
+        row["text"] for row in rows
+        if row["level"] == "5" and int(row["top"]) >= bottom
+    ]
+    # The selected fixture sorts first, outside the region occupied by the mini player.
+    if "a quiet orbit" not in " ".join(words).casefold():
+        raise ValueError(f"Missing mini player title in bottom quarter of {image.name}")
+    print(f"Verified paused mini player in {image.name}.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, help="Check an unsigned xtool app bundle")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--app", type=Path, help="Check an unsigned xtool app bundle")
+    modes.add_argument("--previews", nargs=2, type=Path, help="Check light and dark simulator screenshots")
     parser.add_argument("--sdk", help="Expected version of the selected iOS SDK")
     parser.add_argument("--simulator", action="store_true", help="Check the simulator platform")
     args = parser.parse_args()
@@ -82,6 +106,14 @@ def main() -> None:
         return
     if args.sdk or args.simulator:
         parser.error("--sdk and --simulator require --app")
+
+    if args.previews:
+        try:
+            for image in args.previews:
+                check_preview(image)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            parser.exit(1, f"Preview verification failed: {error}\n")
+        return
 
     with (ROOT / "Info.plist").open("rb") as stream:
         plist = plistlib.load(stream)

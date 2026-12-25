@@ -1,9 +1,6 @@
 // Headless Apple-framework smoke test. The temporary PCM fixture is silent; nothing plays.
-import CoreGraphics
 import Foundation
-import ImageIO
 import PlayerCore
-import Vision
 
 @main
 struct NativeImportCheck {
@@ -90,40 +87,8 @@ struct NativeImportCheck {
         print("Created a synthetic preview library with a paused queue; no audio played.")
     }
 
-    /// The selected fixture sorts first in the library, so its title in the bottom quarter
-    /// must belong to the mini player, not the selected song row.
-    private static func verifyPreview(at image: URL) throws {
-        guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
-            let pixels = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else {
-            throw Failure.mismatch("Unreadable preview image: \(image.lastPathComponent)")
-        }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
-        // Hosted macOS VMs may not provide the accelerator required by the default path.
-        request.usesCPUOnly = true
-        request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 0.25)
-        do {
-            try VNImageRequestHandler(cgImage: pixels, options: [:]).perform([request])
-        } catch {
-            throw Failure.mismatch("Vision text recognition failed for \(image.lastPathComponent): \(error)")
-        }
-        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-        try require(
-            text.localizedCaseInsensitiveContains(previewTrackTitle),
-            "Missing mini player title in bottom quarter of \(image.lastPathComponent)")
-        print("Verified paused mini player in \(image.lastPathComponent).")
-    }
-
     static func main() async throws {
         let arguments = CommandLine.arguments
-        if arguments.count == 4, arguments[1] == "--verify-preview" {
-            for path in arguments.dropFirst(2) {
-                try verifyPreview(at: URL(fileURLWithPath: path))
-            }
-            return
-        }
         if arguments.count == 4, arguments[1] == "--preview-library" {
             try makePreviewLibrary(
                 at: URL(fileURLWithPath: arguments[2], isDirectory: true),
