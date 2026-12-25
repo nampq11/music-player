@@ -21,7 +21,7 @@ struct NativeImportCheck {
         var source = LibraryCatalog()
         try source.insert(track)
         try source.createPlaylist(named: "Offline")
-        try source.addTrack(track.id, to: source.playlists[0].id)
+        try source.addTracks([track.id, track.id], to: source.playlists[0].id, duplicates: .addAnyway)
         try source.toggleFavorite(track.id)
         try source.setPinned(true, target: .song(track.id))
         let exported = try await BackupFiles.export(catalog: source, order: .artist, storage: storage)
@@ -36,7 +36,8 @@ struct NativeImportCheck {
         try require(preview.missing.isEmpty && newTrack.id != track.id, "verified bytes remap new identity")
         let restored = try preview.restore(replacing: target, in: replacement)
         try require(
-            restored.tracks == [newTrack] && restored.playlists[0].trackIDs == [newTrack.id]
+            restored.tracks == [newTrack] && restored.playlists[0].trackIDs == [newTrack.id, newTrack.id]
+                && restored.playlists[0].entries.map(\.id) == source.playlists[0].entries.map(\.id)
                 && restored.favoriteIDs == [newTrack.id] && restored.songOrder == .artist && restored.pins.isEmpty,
             "native backup restores organization only")
         try require(try replacement.load() == restored, "restored organization persisted")

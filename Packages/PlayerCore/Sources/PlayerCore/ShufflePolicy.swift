@@ -28,17 +28,8 @@ public struct ShufflePolicy: Sendable {
         excludedTrackIDs = hiddenTrackIDs
     }
 
-    /// Explicit selection overrides a hide for that occurrence, not other copies of the same song.
-    func eligible(_ tracks: [Track], selecting id: UUID? = nil) -> [Track] {
-        guard !excludedTrackIDs.isEmpty else { return tracks }
-        var explicit = id
-        return tracks.filter { track in
-            if track.id == explicit {
-                explicit = nil
-                return true
-            }
-            return !excludedTrackIDs.contains(track.id)
-        }
+    func eligible(_ tracks: [Track]) -> [Track] {
+        excludedTrackIDs.isEmpty ? tracks : tracks.filter { !excludedTrackIDs.contains($0.id) }
     }
 
     func shuffle(_ entries: inout ArraySlice<QueueEntry>) {

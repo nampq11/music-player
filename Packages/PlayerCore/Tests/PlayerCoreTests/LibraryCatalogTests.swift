@@ -596,7 +596,7 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     _ = try reading()  // Slashes in titles and artists are ordinary text, not paths.
     #expect(throws: BackupError.checksum) { try reading(digest: String(repeating: "b", count: 64)) }
     #expect(throws: BackupError.checksum) { try reading(digest: "bad-digest") }
-    for version in [0, 3] {
+    for version in [0, 4] {
         let unknown = try JSONEncoder().encode(["version": version])
         #expect(throws: BackupError.version) { try LibraryBackup(reading: unknown) { _ in backupChecksum } }
     }
@@ -756,9 +756,9 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     var catalog = LibraryCatalog()
     let songs = (0..<1_000).map { fixture("Fixture \($0)", hash: String(format: "%064x", $0)) }
     for song in songs { try catalog.insert(song) }
-    let members = songs.map(\.id)
+    let members = songs.map { PlaylistEntry(id: UUID(), trackID: $0.id) }
     let playlists = (0..<225).map { index in
-        Playlist(id: UUID(), name: "List \(index)", trackIDs: members)
+        Playlist(id: UUID(), name: "List \(index)", entries: members, folderID: nil)
     }
     catalog.restoreOrganization(playlists: playlists, favorites: [], order: .title)
     // 225,000 quoted UUID memberships alone require more than 8 MiB. The arrays share storage in this fixture.
@@ -948,6 +948,8 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     try old.setPinned(true, target: .playlist(playlist.id))
     var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
     json.removeValue(forKey: "folders")
+    json["version"] = 1
+    json["playlists"] = [["id": playlist.id.uuidString, "name": playlist.name, "trackIDs": []]] as [[String: Any]]
     func reading(_ folders: [[String: String]]? = nil, playlistFolder: UUID? = nil) throws -> LibraryCatalog {
         var copy = json
         copy["folders"] = folders
@@ -1002,8 +1004,24 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
         let backup = try LibraryBackup(catalog: catalog, songOrder: .album, fingerprint: recordedDigest)
         let data = try backup.encoded { _ in backupChecksum }
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(json["version"] as? Int == version)
-        return try LibraryBackup(reading: data) { _ in backupChecksum }
+        #expect(json["version"] as? Int == 3)
+        // Build the actual historical wire format, not a v3 manifest with a relabeled envelope.
+        let encoded = try #require(json["manifest"] as? String)
+        let bytes = try #require(Data(base64Encoded: encoded))
+        var manifest = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        if version == 1 { manifest.removeValue(forKey: "folders") }
+        manifest["playlists"] = catalog.playlists.map { list -> [String: Any] in
+            var result: [String: Any] = [
+                "id": list.id.uuidString, "name": list.name, "trackIDs": list.trackIDs.map(\.uuidString),
+            ]
+            if let folder = list.folderID { result["folderID"] = folder.uuidString }
+            return result
+        }
+        let legacy = try JSONSerialization.data(withJSONObject: manifest)
+        let envelope: [String: Any] = [
+            "version": version, "sha256": backupChecksum, "manifest": legacy.base64EncodedString(),
+        ]
+        return try LibraryBackup(reading: JSONSerialization.data(withJSONObject: envelope)) { _ in backupChecksum }
     }
     let v1 = try backup(source, version: 1)
     let root = try source.createFolder(named: "Trips")
@@ -1121,4 +1139,222 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     #expect(throws: CatalogError.notFound) { try catalog.createPlaylist(named: "Not created", adding: [b.id, UUID()]) }
     #expect(throws: CatalogError.duplicateName) { try catalog.createPlaylist(named: "MANUAL", adding: [a.id]) }
     #expect(catalog == before)
+}
+
+@Test func playlistUpgradePreservesLegacyOrderIdentityAndBytesUntilTheFirstSave() throws {
+    let a = fixture("A")
+    let b = fixture("B")
+    var source = LibraryCatalog()
+    for track in [a, b] { try source.insert(track) }
+    try source.toggleFavorite(a.id)
+    let folder = try source.createFolder(named: "Folder")
+    let playlist = try source.createPlaylist(named: "Existing", in: folder)
+    try source.setPinned(true, target: .playlist(playlist))
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(source)) as? [String: Any])
+    json["version"] = 1
+    let record: [String: Any] = [
+        "id": playlist.uuidString, "name": "Existing", "folderID": folder.uuidString,
+        "trackIDs": [b.id.uuidString, a.id.uuidString],
+    ]
+    json["playlists"] = [record]
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let storage = try LibraryStorage(at: directory)
+    let legacy = try JSONSerialization.data(withJSONObject: json)
+    try legacy.write(to: storage.index)
+    var migrated = try storage.load()
+    #expect(try Data(contentsOf: storage.index) == legacy)
+    #expect(try storage.load() == migrated)
+    #expect(migrated.tracks == source.tracks && migrated.folders == source.folders && migrated.pins == source.pins)
+    #expect(migrated.favoriteIDs == [a.id] && migrated.playlists[0].id == playlist)
+    let first = migrated.playlists[0].entries
+    #expect(first.map(\.id) == [b.id, a.id] && first.map(\.trackID) == [b.id, a.id])
+    try migrated.addTracks([b.id], to: playlist, duplicates: .addAnyway)
+    let repeated = migrated.playlists[0].entries
+    #expect(repeated.prefix(2).elementsEqual(first) && Set(repeated.map(\.id)).count == 3)
+    try storage.save(migrated)
+    let next = try Data(contentsOf: storage.index)
+    let fields = try #require(JSONSerialization.jsonObject(with: next) as? [String: Any])
+    #expect(fields["version"] as? Int == 2)
+    #expect(try storage.load() == migrated)
+
+    for (version, fields): (Int, [String: Any]) in [
+        (1, record.merging(["trackIDs": [b.id.uuidString, b.id.uuidString]]) { _, new in new }),
+        (1, record.merging(["entries": []]) { _, new in new }),
+        (2, record.merging(["entries": []]) { _, new in new }),
+    ] {
+        json["version"] = version
+        json["playlists"] = [fields]
+        let invalid = try JSONSerialization.data(withJSONObject: json)
+        try invalid.write(to: storage.index)
+        #expect(throws: CatalogError.invalidIndex) { try storage.load() }
+        #expect(try Data(contentsOf: storage.index) == invalid)
+    }
+}
+
+@Test func strictV3BackupPreservesOccurrencesAcrossReimportAndRejectsAmbiguousShapes() throws {
+    let track = fixture(hash: String(repeating: "7", count: 64))
+    let newTrack = fixture("Reimported", hash: track.contentHash)
+    var source = LibraryCatalog()
+    try source.insert(track)
+    let list = try source.createPlaylist(named: "Repeated", adding: [track.id, track.id], duplicates: .addAnyway)
+    let entries = source.playlists[0].entries
+    let backup = try LibraryBackup(catalog: source, songOrder: .title, fingerprint: recordedDigest)
+    let encoded = try backup.encoded { _ in backupChecksum }
+    let decoded = try LibraryBackup(reading: encoded) { _ in backupChecksum }
+    var fresh = LibraryCatalog()
+    try fresh.insert(newTrack)
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let storage = try LibraryStorage(at: tmp)
+    let result = try decoded.preview(in: fresh, fingerprint: recordedDigest).restore(replacing: fresh, in: storage)
+    #expect(result.tracks == [newTrack] && result.playlists[0].id == list)
+    #expect(result.playlists[0].entries.map(\.id) == entries.map(\.id))
+    #expect(result.playlists[0].trackIDs == [newTrack.id, newTrack.id])
+    var envelope = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    let base64 = try #require(envelope["manifest"] as? String)
+    let bytes = try #require(Data(base64Encoded: base64))
+    let manifest = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    let record = try #require((manifest["playlists"] as? [[String: Any]])?.first)
+    let entry = try #require((record["entries"] as? [[String: String]])?.first)
+    for (version, overrides): (Int, [String: Any]) in [
+        (2, [:]), (3, ["trackIDs": []]), (3, ["entries": [entry, entry]]),
+        (3, ["entries": [entry.merging(["path": "../unused"]) { _, n in n }]]),
+        (3, ["entries": [entry.merging(["trackID": UUID().uuidString]) { _, n in n }]]),
+        (3, ["entries": [["trackID": track.id.uuidString]]]),
+    ] {
+        var invalid = manifest
+        invalid["playlists"] = [record.merging(overrides) { _, new in new }]
+        envelope["version"] = version
+        envelope["manifest"] = try JSONSerialization.data(withJSONObject: invalid).base64EncodedString()
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        #expect(throws: BackupError.invalid) { try LibraryBackup(reading: data) { _ in backupChecksum } }
+        #expect(try storage.load() == result)
+    }
+}
+
+@Test func bulkEditsPreserveOrderSkipPolicyAndIndependentQueueAndUndoAtomically() throws {
+    let a = fixture("A")
+    let b = fixture("B")
+    let c = fixture("C")
+    var library = LibraryCatalog()
+    for song in [a, b, c] { try library.insert(song) }
+    let source = try library.createPlaylist(named: "Source", adding: [a.id, b.id, a.id, c.id], duplicates: .addAnyway)
+    let dest = try library.createPlaylist(named: "Destination", adding: [a.id])
+    let original = library.playlists[0]
+    let entries = original.entries
+    let all = Set(entries.map(\.id))
+    var queue = PlaybackQueue()
+    queue.replace(with: [a, b, a, c], startingAtOffset: 2)
+    let selectedQueueID = queue.currentEntryID
+    #expect(queue.currentIndex == 2 && Set(queue.entries.map(\.id)).count == 4)
+    let before = library.playlists
+    try library.transferEntries(all, from: source, to: dest, moving: true, duplicates: .skipExisting)
+    #expect(library.playlists[0].entries == [entries[0], entries[2]])
+    #expect(library.playlists[1].trackIDs == [a.id, b.id, c.id])
+    #expect(Array(library.playlists[1].entries.dropFirst()) == [entries[1], entries[3]])
+    let undo = try #require(PlaylistMembershipUndo(before: before, after: library.playlists))
+    try library.toggleFavorite(b.id)
+    try library.renamePlaylist(source, to: "New name")
+    try undo.apply(to: &library)
+    #expect(library.playlists[0].entries == original.entries && library.playlists[1] == before[1])
+    #expect(library.playlists[0].name == "New name" && library.favoriteIDs == [b.id])
+    try library.transferEntries([entries[2].id], from: source, to: dest, moving: false, duplicates: .addAnyway)
+    #expect(library.playlists[0].entries == entries && library.playlists[1].trackIDs == [a.id, a.id])
+    try library.reorderEntries([entries[1].id, entries[3].id], in: source, before: entries[0].id)
+    #expect(library.playlists[0].entries.map(\.id) == [entries[1], entries[3], entries[0], entries[2]].map(\.id))
+    try library.removeEntries([entries[2].id], from: source)
+    #expect(library.playlists[0].entries == [entries[1], entries[3], entries[0]])
+    let baseline = library
+    #expect(throws: PlaylistEditError.self) {
+        try library.transferEntries(
+            [entries[0].id, UUID()], from: source, to: dest, moving: true, duplicates: .addAnyway)
+    }
+    #expect(throws: PlaylistEditError.self) { try undo.apply(to: &library) }
+    #expect(library == baseline)
+    #expect(queue.currentIndex == 2 && queue.currentEntryID == selectedQueueID && queue.tracks == [a, b, a, c])
+    let merged = try library.combinePlaylists([dest, source], named: "Merged", in: nil, duplicates: .addAnyway)
+    #expect(library.playlists.last?.id == merged && library.playlists.last?.trackIDs == [a.id, a.id, b.id, c.id, a.id])
+    let copied = try library.combinePlaylists([dest], named: "Copy", in: nil, duplicates: .addAnyway)
+    #expect(library.playlists.last?.id == copied && library.playlists.last?.trackIDs == [a.id, a.id])
+    let unique = try library.combinePlaylists([dest, source], named: "Unique", in: nil, duplicates: .skipExisting)
+    #expect(library.playlists.last?.id == unique && library.playlists.last?.trackIDs == [a.id, b.id, c.id])
+}
+
+@Test func membershipUndoNeverResurrectsDeletedAudioOrOverwritesAnotherTouchedPlaylist() throws {
+    let a = fixture("A")
+    let b = fixture("B")
+    var library = LibraryCatalog()
+    for song in [a, b] { try library.insert(song) }
+    let source = try library.createPlaylist(named: "Source", adding: [a.id])
+    let dest = try library.createPlaylist(named: "Destination")
+    let before = library.playlists
+    let selected = Set(before[0].entries.map(\.id))
+    try library.transferEntries(selected, from: source, to: dest, moving: true, duplicates: .addAnyway)
+    let undo = try #require(PlaylistMembershipUndo(before: before, after: library.playlists))
+    try library.addTrack(b.id, to: dest)
+    let updated = library
+    #expect(throws: PlaylistEditError.self) { try undo.apply(to: &library) }
+    #expect(library == updated)
+    let start = library.playlists
+    try library.removeEntries(Set(start[1].entries.map(\.id)), from: dest)
+    let removeUndo = try #require(PlaylistMembershipUndo(before: start, after: library.playlists))
+    try library.remove(a.id)
+    let remaining = library
+    #expect(throws: PlaylistEditError.self) { try removeUndo.apply(to: &library) }
+    #expect(library == remaining)
+}
+
+@Test func scopedSelectionOnTenThousandOccurrencesAndExplicitShuffleKeepTheTappedCopy() throws {
+    let a = fixture("Amber")
+    let b = fixture("Blue")
+    let c = fixture("Clear")
+    var library = LibraryCatalog()
+    for song in [a, b, c] { try library.insert(song) }
+    let tracks = (0..<10_000).map { $0.isMultiple(of: 2) ? a : b }
+    let id = try library.createPlaylist(named: "Large", adding: tracks.map(\.id), duplicates: .addAnyway)
+    let playlist = library.playlists[0]
+    let hits = try TrackQuery(text: "Blue", sort: .title).results(in: tracks)
+    let projected = playlist.projectedEntries(for: hits)
+    #expect(projected.count == 5_000 && projected == playlist.entries.filter { $0.trackID == b.id })
+    let selectAllVisible = Set(projected.map(\.id))
+    try library.removeEntries(selectAllVisible, from: id)
+    #expect(library.playlists[0].entries == playlist.entries.filter { $0.trackID == a.id } && library.tracks.count == 3)
+
+    var queue = PlaybackQueue()
+    queue.startCollection([a, b, c], shuffled: true)
+    let hidden = ShufflePolicy(mode: .standard, hiddenTrackIDs: [a.id])
+    queue.replace(with: [a, b, a, c], startingAtOffset: 2, policy: hidden)
+    let chosen = queue.currentEntryID
+    #expect(queue.current?.id == a.id && queue.entries.count == 3)
+    queue.toggleShuffle()
+    #expect(queue.tracks == [b, a, c] && queue.currentIndex == 1 && queue.currentEntryID == chosen)
+    let saved = PlaybackBookmark(queue: queue, position: 3)
+    let restored = try saved.restore(using: [a, b, c])
+    #expect(restored.queue.currentEntryID == chosen && restored.position == 3)
+}
+
+@Test func movesResolveLegacyOccurrenceCollisionsAndNewPlaylistUndoKeepsItsContainer() throws {
+    let song = fixture()
+    var catalog = LibraryCatalog()
+    try catalog.insert(song)
+    let left = try catalog.createPlaylist(named: "Left")
+    let right = try catalog.createPlaylist(named: "Right")
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(catalog)) as? [String: Any])
+    json["version"] = 1
+    json["playlists"] = catalog.playlists.map { list in
+        ["id": list.id.uuidString, "name": list.name, "trackIDs": [song.id.uuidString]] as [String: Any]
+    }
+    catalog = try JSONDecoder().decode(LibraryCatalog.self, from: JSONSerialization.data(withJSONObject: json))
+    try catalog.transferEntries([song.id], from: left, to: right, moving: true, duplicates: .addAnyway)
+    #expect(catalog.playlists[0].entries.isEmpty)
+    #expect(catalog.playlists[1].trackIDs == [song.id, song.id])
+    let ids = catalog.playlists[1].entries.map(\.id)
+    #expect(ids[0] == song.id && ids[1] != song.id)
+    let before = catalog.playlists
+    let new = try catalog.createPlaylist(named: "New")
+    try catalog.transferEntries([ids[1]], from: right, to: new, moving: true, duplicates: .addAnyway)
+    let undo = try #require(PlaylistMembershipUndo(before: before, after: catalog.playlists))
+    try undo.apply(to: &catalog)
+    #expect(catalog.playlists[1] == before[1] && catalog.playlists[2].id == new && catalog.playlists[2].entries.isEmpty)
 }

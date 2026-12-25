@@ -58,15 +58,27 @@ public struct PlaybackQueue: Sendable {
     public mutating func replace(
         with tracks: [Track], startingAt id: UUID, policy: ShufflePolicy = .standard
     ) -> Track? {
+        replace(with: tracks, startingAtOffset: tracks.firstIndex { $0.id == id } ?? -1, policy: policy)
+    }
+
+    /// Resolve the exact occurrence before filtering or shuffling. Hidden siblings do not inherit an explicit tap.
+    @discardableResult
+    public mutating func replace(
+        with tracks: [Track], startingAtOffset selected: Int, policy: ShufflePolicy = .standard
+    ) -> Track? {
         let shuffle = isShuffled
-        let eligible = shuffle ? policy.eligible(tracks, selecting: id) : tracks
         autoplaySuspended = false
-        entries = eligible.map { QueueEntry($0) }
-        guard let index = entries.firstIndex(where: { $0.track.id == id }) else {
+        guard tracks.indices.contains(selected) else {
             entries = []
             currentIndex = nil
             unshuffledOrder = nil
             return nil
+        }
+        var index = 0
+        entries = tracks.enumerated().compactMap { offset, track in
+            guard !shuffle || offset == selected || !policy.excludedTrackIDs.contains(track.id) else { return nil }
+            if offset < selected { index += 1 }
+            return QueueEntry(track)
         }
         currentIndex = index
         if shuffle {

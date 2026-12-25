@@ -35,11 +35,10 @@ public struct LibraryBackup: Sendable {
         let sha256: String
     }
 
-    fileprivate struct Manifest: Codable, Sendable {
+    fileprivate struct Manifest: Encodable, DecodableWithConfiguration, Sendable {
         let songs: [Song]
         let playlists: [Playlist]
-        let folders: [PlaylistFolder]?
-        var version: Int { folders == nil ? 1 : 2 }
+        let folders: [PlaylistFolder]
         let favorites: [UUID]
         let songOrder: SongOrder
     }
@@ -80,11 +79,11 @@ public struct LibraryBackup: Sendable {
         try self.init(
             Manifest(
                 songs: songs, playlists: catalog.playlists,
-                folders: catalog.folders.isEmpty ? nil : catalog.folders, favorites: favorites, songOrder: songOrder))
+                folders: catalog.folders, favorites: favorites, songOrder: songOrder))
     }
 
-    private init(_ manifest: Manifest) throws {
-        try Self.checkMinimumBudget(manifest)
+    private init(_ manifest: Manifest, version: Int = 3) throws {
+        try Self.checkMinimumBudget(manifest, version: version)
         let ids = Set(manifest.songs.map(\.id))
         let favorites = Set(manifest.favorites)
         guard
@@ -95,7 +94,7 @@ public struct LibraryBackup: Sendable {
             }),
             favorites.count == manifest.favorites.count, favorites.isSubset(of: ids),
             Set(manifest.playlists.map(\.id)).count == manifest.playlists.count,
-            PlaylistFolder.isValidHierarchy(manifest.folders ?? [], playlists: manifest.playlists),
+            PlaylistFolder.isValidHierarchy(manifest.folders, playlists: manifest.playlists),
             Set(manifest.playlists.map { LibraryCatalog.nameKey($0.name) }).count == manifest.playlists.count,
             manifest.playlists.allSatisfy({ list in
                 list.name.utf8.count <= 4096 && LibraryCatalog.isValidName(list.name)
@@ -113,7 +112,7 @@ public struct LibraryBackup: Sendable {
 
     /// Reject definitely oversized local manifests before JSONEncoder allocates their serialized form.
     /// This is a lower bound only: field names, commas and additional escaping can increase the exact size.
-    private static func checkMinimumBudget(_ manifest: Manifest) throws {
+    private static func checkMinimumBudget(_ manifest: Manifest, version: Int) throws {
         var remaining = maxManifestBytes
         func charge(_ count: Int, each bytes: Int = 1) throws {
             guard count <= remaining / bytes else { throw BackupError.tooLarge }
@@ -131,7 +130,7 @@ public struct LibraryBackup: Sendable {
             try charge(song.artist.utf8.count)
             try charge(song.album.utf8.count)
         }
-        for folder in manifest.folders ?? [] {
+        for folder in manifest.folders {
             try Task.checkCancellation()
             try charge(1, each: 38 + 2 + 2)
             try charge(folder.name.utf8.count)
@@ -141,17 +140,18 @@ public struct LibraryBackup: Sendable {
             try Task.checkCancellation()
             if playlist.folderID != nil { try charge(1, each: 38) }
             try charge(playlist.name.utf8.count)
-            try charge(playlist.trackIDs.count, each: 38)
+            try charge(playlist.entries.count, each: version == 3 ? 2 * 38 + 2 : 38)
         }
     }
 
     /// The app supplies CryptoKit SHA-256. Check the original bytes, not a re-serialization of JSON.
     public func encoded(checksum: (Data) -> String) throws -> Data {
+        try Self.checkMinimumBudget(manifest, version: 3)
         let bytes = try JSONEncoder().encode(manifest)
         guard bytes.count <= Self.maxManifestBytes else { throw BackupError.tooLarge }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
-        let encoded = try encoder.encode(Envelope(version: manifest.version, sha256: checksum(bytes), manifest: bytes))
+        let encoded = try encoder.encode(Envelope(version: 3, sha256: checksum(bytes), manifest: bytes))
         guard encoded.count <= Self.maxFileBytes else { throw BackupError.tooLarge }
         return encoded
     }
@@ -164,9 +164,8 @@ public struct LibraryBackup: Sendable {
             guard sealed.sha256.isSHA256Hex, checksum(sealed.manifest) == sealed.sha256 else {
                 throw BackupError.checksum
             }
-            let manifest = try JSONDecoder().decode(Manifest.self, from: sealed.manifest)
-            guard manifest.version == sealed.version else { throw BackupError.invalid }
-            try self.init(manifest)
+            let manifest = try JSONDecoder().decode(Manifest.self, from: sealed.manifest, configuration: sealed.version)
+            try self.init(manifest, version: sealed.version)
         } catch let error as BackupError {
             throw error
         } catch is CancellationError {
@@ -240,22 +239,22 @@ public struct LibraryBackup: Sendable {
         var restored: LibraryCatalog?
         if missing.isEmpty {
             let playlists = try manifest.playlists.map { list in
-                let mapped = try list.trackIDs.map { id in
-                    guard let localID = mapping[id] else { throw BackupError.invalid }
-                    return localID
+                let entries = try list.entries.map { entry in
+                    guard let localID = mapping[entry.trackID] else { throw BackupError.invalid }
+                    return PlaylistEntry(id: entry.id, trackID: localID)
                 }
-                return Playlist(id: list.id, name: list.name, trackIDs: mapped, folderID: list.folderID)
+                return Playlist(id: list.id, name: list.name, entries: entries, folderID: list.folderID)
             }
             var candidate = catalog
             candidate.restoreOrganization(
-                playlists: playlists, folders: manifest.folders ?? [],
+                playlists: playlists, folders: manifest.folders,
                 favorites: Set(manifest.favorites.compactMap { mapping[$0] }),
                 order: manifest.songOrder)
             restored = candidate
         }
         return Preview(
             songCount: manifest.songs.count, playlistCount: manifest.playlists.count,
-            folderCount: manifest.folders?.count ?? 0,
+            folderCount: manifest.folders.count,
             favoriteCount: manifest.favorites.count, songOrder: manifest.songOrder, missing: missing,
             baseline: catalog, restored: restored)
     }
@@ -295,7 +294,7 @@ extension KeyedDecodingContainer where Key == BackupField {
 extension LibraryBackup.Envelope {
     init(from decoder: Decoder) throws {
         version = try decoder.container(keyedBy: BackupField.self).decode(Int.self, forKey: "version")
-        guard version == 1 || version == 2 else { throw BackupError.version }
+        guard (1...3).contains(version) else { throw BackupError.version }
         let fields = try decoder.backupFields(["version", "sha256", "manifest"])
         sha256 = try fields.decode(String.self, forKey: "sha256")
         manifest = try fields.decode(Data.self, forKey: "manifest")
@@ -303,8 +302,10 @@ extension LibraryBackup.Envelope {
 }
 
 extension LibraryBackup.Manifest {
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.backupFields(["songs", "playlists", "favorites", "songOrder"], optional: ["folders"])
+    init(from decoder: Decoder, configuration version: Int) throws {
+        var required: Set<String> = ["songs", "playlists", "favorites", "songOrder"]
+        if version >= 2 { required.insert("folders") }
+        let fields = try decoder.backupFields(required)
         if fields.contains("folders") {
             var folderItems = try fields.limitedList("folders", limit: PlaylistFolder.countLimit)
             var decoded: [PlaylistFolder] = []
@@ -316,7 +317,7 @@ extension LibraryBackup.Manifest {
             }
             folders = decoded
         } else {
-            folders = nil
+            folders = []
         }
         songOrder = try fields.decode(SongOrder.self, forKey: "songOrder")
         var list = try fields.limitedList("songs", limit: LibraryBackup.maxSongs)
@@ -333,11 +334,27 @@ extension LibraryBackup.Manifest {
         var decodedLists: [Playlist] = []
         while !groups.isAtEnd {
             let item = try groups.superDecoder()
+            let membership: BackupField = version == 3 ? "entries" : "trackIDs"
             let record = try item.backupFields(
-                ["id", "name", "trackIDs"], optional: folders == nil ? [] : ["folderID"])
-            if record.contains("folderID") { _ = try record.decode(UUID.self, forKey: "folderID") }
-            _ = try record.limitedList("trackIDs", limit: LibraryBackup.maxSongs)
-            decodedLists.append(try Playlist(from: item))
+                ["id", "name", membership.stringValue], optional: version == 1 ? [] : ["folderID"])
+            let folderID = record.contains("folderID") ? try record.decode(UUID.self, forKey: "folderID") : nil
+            if version == 3 {
+                var raw = try record.limitedList(membership, limit: LibraryBackup.maxManifestBytes / 78)
+                var entries: [PlaylistEntry] = []
+                while !raw.isAtEnd {
+                    let entry = try raw.superDecoder()
+                    _ = try entry.backupFields(["id", "trackID"])
+                    entries.append(try PlaylistEntry(from: entry))
+                }
+                decodedLists.append(
+                    Playlist(
+                        id: try record.decode(UUID.self, forKey: "id"),
+                        name: try record.decode(String.self, forKey: "name"),
+                        entries: entries, folderID: folderID))
+            } else {
+                _ = try record.limitedList(membership, limit: LibraryBackup.maxSongs)
+                decodedLists.append(try LegacyPlaylist(from: item).migrated)
+            }
         }
         playlists = decodedLists
     }
