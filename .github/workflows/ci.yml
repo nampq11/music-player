@@ -270,7 +270,7 @@ jobs:
           path: ${{ runner.temp }}/fermata-homebrew/downloads
           key: fermata-ocr-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ocr-cache.outputs.platform }}-${{ steps.ocr-cache.outputs.month }}
           restore-keys: fermata-ocr-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ocr-cache.outputs.platform }}-
-      - name: Verify the paused mini player is visible in both previews
+      - name: Verify populated and empty Library previews
         timeout-minutes: 4
         env:
           HOMEBREW_CACHE: ${{ runner.temp }}/fermata-homebrew
@@ -282,7 +282,8 @@ jobs:
           fi
           tesseract --version
           python3 scripts/check_source.py --previews \
-            "$RUNNER_TEMP/ui-preview/library-light.png" "$RUNNER_TEMP/ui-preview/library-dark.png"
+            "$RUNNER_TEMP/ui-preview/library-light.png" "$RUNNER_TEMP/ui-preview/library-dark.png" \
+            "$RUNNER_TEMP/ui-preview/library-empty.png"
 
   # Keep the existing required check name. A skipped GitHub Actions job is
   # reported as successful, so the runner job itself cannot be the merge gate.

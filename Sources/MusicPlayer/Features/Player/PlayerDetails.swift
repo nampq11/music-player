@@ -31,6 +31,10 @@ struct PlaybackQueueView: View {
                     } else {
                         Section("Now Playing") {
                             browsingRow(entries[current], current: true)
+                                .padding(10)
+                                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
                         }
                         if current > 0 {
                             Section {
@@ -55,7 +59,7 @@ struct PlaybackQueueView: View {
                     }
                 }
                 .environment(\.editMode, $editMode)
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
             } else {
                 ContentUnavailableView(
                     "Your queue is empty", systemImage: "list.bullet",
@@ -188,8 +192,9 @@ private struct QueueRow: View {
                 CoverArt(url: library.artworkURL(for: entry.track))
                     .frame(width: isCurrent ? 56 : 44, height: isCurrent ? 56 : 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: entry.track.title).font(isCurrent ? .headline : .body)
-                    Text(verbatim: entry.track.artist).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: entry.track.title).font(isCurrent ? .headline : .subheadline.weight(.medium))
+                    Text(verbatim: entry.track.artist).font(typeSize.isAccessibilitySize ? .subheadline : .caption)
+                        .foregroundStyle(.secondary)
                     if entry.isAutoplay {
                         Label("Autoplay", systemImage: "infinity").font(.caption).foregroundStyle(.secondary)
                     }
@@ -263,6 +268,8 @@ struct AudioInformationView: View {
                 List {
                     Section {
                         trackHeader(song)
+                            .padding(.vertical, 8)
+                            .listRowSeparator(.hidden)
                     }
                     Section("File") {
                         LabeledContent("Album", value: song.album)
@@ -294,7 +301,7 @@ struct AudioInformationView: View {
                         )
                     }
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
             } else {
                 ContentUnavailableView(
                     trackID == nil ? "No song selected" : "Song unavailable", systemImage: "music.note",

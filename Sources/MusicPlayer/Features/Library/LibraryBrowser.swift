@@ -36,27 +36,27 @@ struct LibraryBrowser: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !library.pins.isEmpty {
-                LibraryPinsStrip { destination = .pins }
-            }
             if library.tracks.isEmpty {
+                if display.showsPins && !library.pins.isEmpty {
+                    LibraryPinsStrip { destination = .pins }
+                }
                 ContentUnavailableView {
                     Label("Your library is empty", systemImage: "music.note")
                 } description: {
                     Text("Import music from Files to listen offline.")
                 } actions: {
-                    Button("Import music", action: importMusic)
+                    Button("Import Music", action: importMusic)
                         .buttonStyle(.borderedProminent)
                         .disabled(library.isImporting)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    VStack(spacing: 8) {
-                        browsePicker
-                        CollectionPlaybackControls(collection: section.rawValue) { tracksInSection }
+                    browsePicker.padding(.horizontal, 18)
+                    if display.showsPins && !library.pins.isEmpty {
+                        LibraryPinsStrip { destination = .pins }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
+                    CollectionPlaybackControls(collection: section.rawValue, compact: true) { tracksInSection }
+                        .padding(.horizontal, 18)
                     switch section {
                     case .songs:
                         List { SongRows(tracks: library.songOrder.sorted(library.tracks)) }
@@ -67,7 +67,7 @@ struct LibraryBrowser: View {
                 }
             }
         }
-        .navigationTitle("Library")
+        .modifier(LibraryRootTitle(title: "Library"))
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
@@ -114,13 +114,38 @@ struct LibraryBrowser: View {
     }
 
     @ViewBuilder private var browsePicker: some View {
-        let picker = Picker("Browse library", selection: Binding(get: { section }, set: { selectedSection = $0 })) {
-            ForEach(LibrarySection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }
         if typeSize.isAccessibilitySize {
-            picker.pickerStyle(.menu)
+            Picker("Browse library", selection: Binding(get: { section }, set: { selectedSection = $0 })) {
+                ForEach(LibrarySection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.menu)
         } else {
-            picker.pickerStyle(.segmented)
+            HStack(spacing: 24) {
+                ForEach(LibrarySection.allCases, id: \.self) { category in
+                    Button {
+                        selectedSection = category
+                    } label: {
+                        Text(category.rawValue)
+                            .font(.subheadline.weight(section == category ? .semibold : .medium))
+                            .foregroundStyle(
+                                section == category ? AnyShapeStyle(TintShapeStyle()) : AnyShapeStyle(Color.secondary)
+                            )
+                            .frame(minWidth: 44, minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(.tint)
+                                    .frame(height: section == category ? 2 : 0)
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(section == category ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+            }
+            .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Browse library")
         }
     }
 
@@ -181,8 +206,9 @@ struct AlbumLabel: View {
                     .frame(width: tile ? nil : coverSize, height: tile ? nil : coverSize)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.name).font(.body.weight(.medium))
-                Text(album.artist).font(compact ? .footnote : .subheadline).foregroundStyle(.secondary)
+                Text(album.name).font(typeSize.isAccessibilitySize ? .body : .subheadline.weight(.semibold))
+                Text(album.artist).font(typeSize.isAccessibilitySize ? .subheadline : .caption).foregroundStyle(
+                    .secondary)
             }
             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
         }
@@ -209,8 +235,9 @@ struct ArtistLabel: View {
                 .background(.tint.opacity(0.09), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.body.weight(.medium))
-                Text(songCountLabel(songCount)).font(compact ? .footnote : .subheadline).foregroundStyle(.secondary)
+                Text(name).font(typeSize.isAccessibilitySize ? .body : .subheadline.weight(.medium))
+                Text(songCountLabel(songCount)).font(typeSize.isAccessibilitySize ? .subheadline : .caption)
+                    .foregroundStyle(.secondary)
             }
             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
         }
@@ -358,7 +385,7 @@ struct SongCollection: View {
         return layout {
             if display.showsArtwork {
                 CoverArt(url: artwork, placeholder: kind.symbol)
-                    .frame(width: 84, height: 84)
+                    .frame(width: 96, height: 96)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(kind.title).font(.title2.weight(.semibold))
@@ -385,32 +412,43 @@ struct SongCollection: View {
 /// The same native controls start the exact ordering supplied by each browse surface.
 struct CollectionPlaybackControls: View {
     let collection: String
+    var compact = false
     let tracks: () -> [Track]
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        if compact {
+            buttons.buttonStyle(.plain).foregroundStyle(.tint)
+        } else {
+            buttons.buttonStyle(.bordered)
+        }
+    }
+
+    private var buttons: some View {
         let layout =
-            typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
-        layout {
+            typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: compact ? 24 : 8))
+        return layout {
             Button {
                 playback.playCollection(tracks(), shuffled: false)
             } label: {
                 Label("Play All", systemImage: "play.fill")
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+                    .frame(maxWidth: compact ? nil : .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderedProminent)
             .accessibilityLabel("Play All, \(collection)")
             Button {
                 playback.playCollection(tracks(), shuffled: true)
             } label: {
-                Label("Shuffle All", systemImage: "shuffle").frame(maxWidth: .infinity, minHeight: 44)
+                Label("Shuffle All", systemImage: "shuffle")
+                    .frame(maxWidth: compact ? nil : .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.bordered)
             .accessibilityLabel("Shuffle All, \(collection)")
         }
         .font(.subheadline.weight(.semibold))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

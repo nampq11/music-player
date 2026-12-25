@@ -148,6 +148,24 @@ public struct TrackQuery: Equatable, Sendable {
     }
 }
 
+/// Explicit search submissions for the current app session only. Not Codable or persisted.
+public struct RecentTrackSearches: Sendable, Equatable {
+    public private(set) var terms: [String] = []
+
+    public init() {}
+
+    public mutating func submit(_ text: String, privateListening: Bool) {
+        guard !privateListening, !TrackQuery(text: text).textIsTooLong else { return }
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        terms.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame }
+        terms.insert(value, at: 0)
+        if terms.count > 8 { terms.removeLast() }
+    }
+
+    public mutating func clear() { terms.removeAll() }
+}
+
 public struct TrackSearchScopes: Sendable {
     public let results: [Track]
     public let fullCollection: [Track]
