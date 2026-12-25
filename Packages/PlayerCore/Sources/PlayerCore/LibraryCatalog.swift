@@ -16,6 +16,8 @@ public struct PlayEvent: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public let trackID: UUID
     public let date: Date
+    /// Absent on legacy records: do not invent a duration from track length.
+    var measuredDays: [Int: Double]?
 }
 
 public enum CatalogError: LocalizedError, Equatable {
@@ -48,6 +50,8 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public private(set) var favoriteIDs: Set<UUID> = []
     public private(set) var hiddenTrackIDs: Set<UUID> = []
     public private(set) var history: [PlayEvent] = []
+    private var listeningArchive = ListeningArchive()
+    public private(set) var activeListeningEventID: UUID?
     public private(set) var pins: [LibraryPin] = []
     public var songOrder: SongOrder?
     public static let historyLimit = 500
@@ -56,7 +60,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders, hiddenTrackIDs
+        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders, hiddenTrackIDs, listeningArchive, activeListeningEventID
     }
 
     public init(from decoder: Decoder) throws {
@@ -74,6 +78,9 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             favoriteIDs = try fields.decode(Set<UUID>.self, forKey: .favoriteIDs)
             hiddenTrackIDs = try fields.decodeIfPresent(Set<UUID>.self, forKey: .hiddenTrackIDs) ?? []
             history = try fields.decode([PlayEvent].self, forKey: .history)
+            listeningArchive =
+                try fields.decodeIfPresent(ListeningArchive.self, forKey: .listeningArchive) ?? ListeningArchive()
+            activeListeningEventID = try fields.decodeIfPresent(UUID.self, forKey: .activeListeningEventID)
             songOrder = try fields.decodeIfPresent(SongOrder.self, forKey: .songOrder)
             pins = try fields.decodeIfPresent([LibraryPin].self, forKey: .pins) ?? []
         } else {
@@ -90,7 +97,12 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             Set(playlists.map { Self.nameKey($0.name) }).count == playlists.count,
             PlaylistFolder.isValidHierarchy(folders, playlists: playlists),
             history.count <= Self.historyLimit, Set(history.map(\.id)).count == history.count,
-            history.allSatisfy({ ids.contains($0.trackID) && $0.date.timeIntervalSinceReferenceDate.isFinite })
+            history.allSatisfy({
+                ids.contains($0.trackID) && ListeningPeriod.day($0.date) != nil
+                    && ($0.measuredDays.map(ListeningProgress.validDays) ?? true)
+            }),
+            listeningArchive.isValid(for: ids),
+            activeListeningEventID.map({ $0 == history.first?.id && history.first?.measuredDays != nil }) ?? true
         else { throw CatalogError.invalidIndex }
         if !pins.isEmpty {
             let index = PinIndex(tracks: tracks, playlists: playlists)
@@ -151,6 +163,8 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         favoriteIDs.subtract(removedIDs)
         hiddenTrackIDs.subtract(removedIDs)
         history.removeAll { removedIDs.contains($0.trackID) }
+        if history.first?.id != activeListeningEventID { activeListeningEventID = nil }
+        listeningArchive.removeTracks(removedIDs)
         for index in playlists.indices { playlists[index].trackIDs.removeAll { removedIDs.contains($0) } }
         reconcilePins(removed: removed)
         return removed
@@ -167,13 +181,73 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         if hidden { hiddenTrackIDs.insert(trackID) } else { hiddenTrackIDs.remove(trackID) }
     }
 
-    public mutating func recordPlay(_ trackID: UUID, on date: Date = Date()) {
-        guard tracks.contains(where: { $0.id == trackID }), date.timeIntervalSinceReferenceDate.isFinite else { return }
-        history.insert(PlayEvent(id: UUID(), trackID: trackID, date: date), at: 0)
-        if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
+    @discardableResult
+    public mutating func recordPlay(_ trackID: UUID, on date: Date = Date(), eventID: UUID = UUID()) -> Bool {
+        guard tracks.contains(where: { $0.id == trackID }), ListeningPeriod.day(date) != nil,
+            !history.contains(where: { $0.id == eventID })
+        else { return false }
+        history.insert(PlayEvent(id: eventID, trackID: trackID, date: date, measuredDays: [:]), at: 0)
+        activeListeningEventID = eventID
+        if history.count > Self.historyLimit { listeningArchive.collect(history.removeLast()) }
+        return true
     }
 
-    public mutating func clearHistory() { history.removeAll() }
+    @discardableResult
+    public mutating func applyListeningProgress(_ update: ListeningProgress) -> Bool {
+        guard activeListeningEventID == update.eventID, history.first?.id == update.eventID,
+            ListeningProgress.validDays(update.days), let previous = history.first?.measuredDays
+        else { return false }
+        // A previous process may have checkpointed just before a structural catalog save.
+        history[0].measuredDays = previous.merging(update.days, uniquingKeysWith: max)
+        return true
+    }
+
+    public var listeningTotals: [UUID: ListeningTotal] { listeningReport().tracks }
+
+    public func listeningReport(period: ListeningPeriod = .all, at date: Date = Date(), previous: Bool = false)
+        -> ListeningReport
+    {
+        ListeningReport(
+            history: history, archive: listeningArchive, interval: period.interval(at: date, previous: previous))
+    }
+
+    public mutating func removeHistoryEvent(_ id: UUID) {
+        history.removeAll { $0.id == id }
+        if activeListeningEventID == id { activeListeningEventID = nil }
+    }
+
+    /// Remove exactly the previewed whole UTC days. Durations on either side of midnight remain on their own day.
+    @discardableResult
+    public mutating func removeListening(in interval: DateInterval) -> Bool {
+        guard let days = ListeningPeriod.days(in: interval), !days.isEmpty,
+            ListeningPeriod.date(days.lowerBound) == interval.start,
+            ListeningPeriod.date(days.upperBound) == interval.end,
+            listeningArchive.compactedThrough.map({ $0 < days.lowerBound }) ?? true
+        else { return false }
+        activeListeningEventID = nil  // A delayed progress checkpoint may not restore removed listening.
+        listeningArchive.removeDays(days)
+        var kept: [PlayEvent] = []
+        for var event in history {
+            event.measuredDays = event.measuredDays?.filter { !days.contains($0.key) }
+            if let start = ListeningPeriod.day(event.date), days.contains(start) {
+                // Removing the start must not also erase actual listening in a different period.
+                for (day, seconds) in event.measuredDays ?? [:] {
+                    listeningArchive.add(ListeningTotal(listenedSeconds: seconds), on: day, trackID: event.trackID)
+                }
+            } else {
+                kept.append(event)
+            }
+        }
+        history = kept
+        listeningArchive.compact()
+        return true
+    }
+
+    public mutating func clearHistory() {
+        history.removeAll()
+        listeningArchive = ListeningArchive()
+        activeListeningEventID = nil
+    }
 
     public mutating func createPlaylist(named name: String, in folderID: UUID? = nil, adding trackIDs: [UUID] = []) throws {
         try requireFolder(folderID)

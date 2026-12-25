@@ -421,8 +421,11 @@ struct SettingsView: View {
                 NavigationLink("Library Backup") { LibraryBackupView() }
             }
             Section("Listening history") {
+                PrivateListeningToggle()
+                NavigationLink("Listening Overview & Recap") { ListeningOverviewView() }
+                NavigationLink("Playback History") { HistoryView() }
                 Button("Clear Playback History…", role: .destructive) { confirmingClear = true }
-                    .disabled(library.history.isEmpty)
+                    .disabled(library.history.isEmpty && library.listeningTotals.isEmpty)
             }
         }
         .navigationTitle("Settings")
@@ -430,9 +433,14 @@ struct SettingsView: View {
             "Clear playback history?", isPresented: $confirmingClear,
             titleVisibility: .visible
         ) {
-            Button("Clear History", role: .destructive) { library.clearHistory() }
+            Button("Clear History", role: .destructive) {
+                playback.endListeningParticipation()
+                library.clearHistory()
+            }
         } message: {
-            Text("This also clears Recently Played. Your music, playlists, and favorites are not changed.")
+            Text(
+                "This erases every recorded start and measured duration, including Recap, Top Tracks and Recently Played. Your songs, ordinary playlists, favorites and queue are not changed."
+            )
         }
     }
 }

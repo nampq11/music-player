@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 struct LibraryBackupView: View {
     @Environment(LibraryStore.self) private var library
-    @State private var export: ExportedBackup?
+    @State private var export: ExportedJSONDocument?
     @State private var showingExporter = false
     @State private var showingImporter = false
     @State private var confirming = false
@@ -116,7 +116,7 @@ struct LibraryBackupView: View {
         start {
             let bytes = try await library.exportBackup()
             try Task.checkCancellation()
-            export = ExportedBackup(bytes: bytes)
+            export = ExportedJSONDocument(bytes: bytes)
             showingExporter = true
         }
     }
@@ -146,7 +146,7 @@ struct LibraryBackupView: View {
 }
 
 /// Incoming files use the coordinated, bounded reader; FileDocument is only used to export.
-private struct ExportedBackup: FileDocument {
+struct ExportedJSONDocument: FileDocument {
     static let readableContentTypes = [UTType.json]
     let bytes: Data
 

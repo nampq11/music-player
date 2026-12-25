@@ -29,7 +29,7 @@ struct NowPlayingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-            .navigationTitle("Now Playing")
+            .navigationTitle(library.privateListening ? "Now Playing · Private" : "Now Playing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -54,6 +54,7 @@ struct NowPlayingView: View {
                             Button("Go to Artist", systemImage: "person") { detail = .artist(track.artist) }
                             Button("Lyrics", systemImage: "quote.bubble") { detail = .lyrics }
                             Button("Audio Information", systemImage: "info.circle") { detail = .information }
+                            PrivateListeningToggle()
                             SleepTimerMenu()
                         } label: {
                             Image(systemName: "ellipsis")

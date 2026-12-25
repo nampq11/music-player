@@ -7,6 +7,7 @@ import PlayerCore
 final class LibraryStore {
     private var catalog = LibraryCatalog()
     private let storage: LibraryStorage?
+    private(set) var privateListening = UserDefaults.standard.bool(forKey: "privateListening")
     private var importTask: Task<Void, Never>?
     private(set) var importReport: ImportReport?
     private(set) var isCancellingImport = false
@@ -249,8 +250,60 @@ final class LibraryStore {
         guard catalog.playlists.first(where: { $0.id == id })?.trackIDs == expected else { return }
         edit { try $0.moveTracks(in: id, fromOffsets: offsets, toOffset: destination) }
     }
-    func recordPlay(_ trackID: UUID) { edit { $0.recordPlay(trackID) } }
-    func clearHistory() { edit { $0.clearHistory() } }
+    var listeningTotals: [UUID: ListeningTotal] { catalog.listeningTotals }
+    func listeningReport(_ period: ListeningPeriod, at date: Date, previous: Bool) -> ListeningReport {
+        catalog.listeningReport(period: period, at: date, previous: previous)
+    }
+
+    func setPrivateListening(_ enabled: Bool) {
+        privateListening = enabled
+        UserDefaults.standard.set(enabled, forKey: "privateListening")
+    }
+
+    func recordPlay(_ trackID: UUID, eventID: UUID) -> Bool {
+        guard !privateListening, let storage else { return false }
+        do {
+            var updated = catalog
+            guard updated.recordPlay(trackID, eventID: eventID) else { return false }
+            try storage.save(updated)
+            catalog = updated
+            return true
+        } catch {
+            errorMessage = "This play could not be recorded. Check available storage."
+            return false
+        }
+    }
+
+    func checkpointListening(_ progress: ListeningProgress) {
+        guard !privateListening, let storage else { return }
+        var updated = catalog
+        guard updated.applyListeningProgress(progress) else { return }
+        do {
+            // No full-library serialization on the periodic media clock.
+            try storage.saveListeningProgress(progress)
+            catalog = updated
+        } catch {
+            errorMessage = "Listening time could not be saved. Check available storage."
+        }
+    }
+
+    func removeHistoryEvent(_ id: UUID) { eraseListening { $0.removeHistoryEvent(id) } }
+    func removeListening(in interval: DateInterval) {
+        eraseListening { catalog in
+            guard catalog.removeListening(in: interval) else { throw CatalogError.invalidIndex }
+        }
+    }
+    func clearHistory() { eraseListening { $0.clearHistory() } }
+
+    private func eraseListening(_ change: (inout LibraryCatalog) throws -> Void) {
+        guard let storage else { return }
+        do {
+            var updated = catalog
+            try change(&updated)
+            try storage.saveRemovingListening(updated, replacing: catalog)
+            catalog = updated
+        } catch { errorMessage = "Listening data could not be removed. \(error.localizedDescription)" }
+    }
 
     var songOrder: SongOrder {
         // The previous app stored this preference in UserDefaults; do not reset it on upgrade.

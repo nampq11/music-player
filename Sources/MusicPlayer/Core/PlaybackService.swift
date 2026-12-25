@@ -21,7 +21,10 @@ final class PlaybackService {
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private let bindings = PlaybackBindings()
     @ObservationIgnored private var resolveURL: (@MainActor (Track) -> URL?)?
-    @ObservationIgnored private var onFirstPlay: (@MainActor (UUID) -> Void)?
+    @ObservationIgnored private var onFirstPlay: (@MainActor (UUID, UUID) -> Bool)?
+    @ObservationIgnored private var onListeningProgress: (@MainActor (ListeningProgress) -> Void)?
+    @ObservationIgnored private var listeningMeter = ListeningMeter()
+    @ObservationIgnored private var lastListeningSave = ContinuousClock.now
     @ObservationIgnored private var readShufflePolicy: @MainActor (ShuffleMode) -> ShufflePolicy = {
         ShufflePolicy(mode: $0)
     }
@@ -34,7 +37,6 @@ final class PlaybackService {
     @ObservationIgnored private var itemID = UUID()
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var seekID: UUID?
-    @ObservationIgnored private var recorded = false
     @ObservationIgnored private var sessionActive = false
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
 
@@ -46,12 +48,14 @@ final class PlaybackService {
         tracks: [Track], checkpointDirectory: URL, resolveURL: @escaping @MainActor (Track) -> URL?,
         artworkURL: @escaping @MainActor (Track) -> URL?,
         shufflePolicy: @escaping @MainActor (ShuffleMode) -> ShufflePolicy,
-        onFirstPlay: @escaping @MainActor (UUID) -> Void
+        onFirstPlay: @escaping @MainActor (UUID, UUID) -> Bool,
+        onListeningProgress: @escaping @MainActor (ListeningProgress) -> Void
     ) {
         guard self.resolveURL == nil else { return }
         self.resolveURL = resolveURL
         self.onFirstPlay = onFirstPlay
         readShufflePolicy = shufflePolicy
+        self.onListeningProgress = onListeningProgress
         bindings.connect(self, player: player, artworkURL: artworkURL)
 
         do {
@@ -182,7 +186,8 @@ final class PlaybackService {
         }
         intent.requestPlay()
         if duration > 0, position >= duration {
-            recorded = false
+            endListeningParticipation()
+            listeningMeter = ListeningMeter()
             queueDirty = true  // Restarting the same occurrence begins a new generation.
             seek(to: 0)
         } else {
@@ -191,6 +196,7 @@ final class PlaybackService {
     }
 
     func pause() {
+        suspendListeningInterval()
         intent.pause()
         player.pause()
         isPlaying = false
@@ -205,6 +211,7 @@ final class PlaybackService {
 
     func seek(to seconds: Double) {
         guard hasPlayableItem, seconds.isFinite else { return }
+        suspendListeningInterval()
         position = max(0, min(seconds, duration))
         pendingSeek = position
         seekID = nil
@@ -272,13 +279,14 @@ final class PlaybackService {
     }
 
     private func loadCurrent(playing: Bool, at start: Double = 0) {
+        endListeningParticipation()
         itemID = UUID()
         bindings.disconnectItem()
         player.pause()
         player.replaceCurrentItem(with: nil)
         applyPlaybackVolume()
         seekID = nil
-        recorded = false
+        listeningMeter = ListeningMeter()
         isPlaying = false
         if playing { intent.requestPlay() } else { intent.pause() }
         position = min(max(0, start), duration)
@@ -339,7 +347,7 @@ final class PlaybackService {
                         return
                     }
                     self.applyIntentWhenReady()
-                    self.bindings.publish(self)
+                    self.transportChanged()
                 }
             }
             return
@@ -362,12 +370,45 @@ final class PlaybackService {
     }
 
     func transportChanged() {
-        isPlaying = playbackRequested && player.timeControlStatus == .playing
-        if isPlaying, !recorded, let track = currentTrack {
-            recorded = true
-            onFirstPlay?(track.id)
+        let advancing = playbackRequested && player.timeControlStatus == .playing
+        if isPlaying && !advancing { suspendListeningInterval() }
+        isPlaying = advancing
+        if advancing, pendingSeek == nil, let track = currentTrack, let onFirstPlay,
+            listeningMeter.begin(record: { onFirstPlay(track.id, $0) })
+        {
+            lastListeningSave = .now
         }
+        if advancing { sampleListening() }
         bindings.publish(self)
+    }
+
+    private func sampleListening() {
+        guard listeningMeter.eventID != nil, isPlaying, pendingSeek == nil, player.currentItem != nil else { return }
+        listeningMeter.sample(
+            position: player.currentTime().seconds, uptime: ProcessInfo.processInfo.systemUptime, date: Date())
+    }
+
+    func checkpointListening() {
+        sampleListening()
+        persistListening()
+    }
+
+    private func persistListening() {
+        lastListeningSave = .now
+        guard let listeningEventID = listeningMeter.eventID, let days = listeningMeter.takeChangedDays() else { return }
+        onListeningProgress?(ListeningProgress(eventID: listeningEventID, days: days))
+    }
+
+    private func suspendListeningInterval() {
+        checkpointListening()
+        listeningMeter.breakContinuity()
+    }
+
+    /// A play interrupted by a privacy change stays unrecorded until the next fresh start.
+    func endListeningParticipation(for event: UUID? = nil) {
+        if let event, event != listeningMeter.eventID { return }
+        suspendListeningInterval()
+        listeningMeter.excludeCurrentPlay()
     }
 
     func updatePosition() {
@@ -380,7 +421,13 @@ final class PlaybackService {
                 positionDirty = true
             }
         }
-        if isPlaying, lastSave.duration(to: .now) >= .seconds(15) { saveState() }
+        if isPlaying {
+            if player.timeControlStatus == .playing { sampleListening() } else { listeningMeter.breakContinuity() }
+            if listeningMeter.eventID != nil, lastListeningSave.duration(to: .now) >= .seconds(60) {
+                persistListening()
+            }
+            if lastSave.duration(to: .now) >= .seconds(15) { saveState() }
+        }
     }
 
     func reachedEnd(_ id: UUID) {
@@ -399,6 +446,7 @@ final class PlaybackService {
     }
 
     func interruptionBegan() {
+        suspendListeningInterval()
         intent.interruptionBegan()
         player.pause()
         sessionActive = false

@@ -20,7 +20,11 @@ public struct LibraryStorage: Sendable {
         do {
             let values = try index.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
             guard values.isSymbolicLink != true, values.isRegularFile == true else { throw CatalogError.invalidIndex }
-            return try JSONDecoder().decode(LibraryCatalog.self, from: Data(contentsOf: index))
+            var catalog = try JSONDecoder().decode(LibraryCatalog.self, from: Data(contentsOf: index))
+            if catalog.activeListeningEventID != nil, let progress = loadListeningProgress() {
+                catalog.applyListeningProgress(progress)
+            }
+            return catalog
         } catch let error where error.isMissingFile {
             return LibraryCatalog()
         }
@@ -38,7 +42,7 @@ public struct LibraryStorage: Sendable {
     {
         var updated = catalog
         let removed = updated.removeTracks(ids)
-        if !removed.isEmpty { try save(updated) }
+        if !removed.isEmpty { try saveRemovingListening(updated, replacing: catalog) }
         return (updated, removed)
     }
 
@@ -117,7 +121,7 @@ public struct LibraryStorage: Sendable {
         guard values.isDirectory == true, values.isSymbolicLink == false else { throw CatalogError.invalidIndex }
     }
 
-    private static func regularFilePresent(_ url: URL) throws -> Bool {
+    static func regularFilePresent(_ url: URL) throws -> Bool {
         do {
             let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [
                 .isRegularFileKey, .isSymbolicLinkKey,
@@ -127,7 +131,7 @@ public struct LibraryStorage: Sendable {
         } catch let error where error.isMissingFile { return false }
     }
 
-    private static func removeRegularFileIfPresent(_ url: URL) throws {
+    static func removeRegularFileIfPresent(_ url: URL) throws {
         do {
             guard try regularFilePresent(url) else { return }
             try FileManager.default.removeItem(at: url)

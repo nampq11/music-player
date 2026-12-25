@@ -35,6 +35,14 @@ For offline lyrics, open **Now Playing → More playback options → Lyrics**. T
 
 Open **Library → Settings → Library Storage** to see the logical sizes of recognized library files. Use **Edit** to select multiple songs, then confirm **Remove Selected**. Only the app’s selected copies and saved references are removed; Files originals are unaffected. Unindexed UUID-named files are listed separately and never automatically cleaned.
 
+### Listening history and Recap
+
+Open **Library → Settings → Listening Overview & Recap**. Choose the current UTC week (Monday start), month, calendar year or all time. Turn on **Previous completed period** for a Fermata Recap. Top Tracks opens a local collection with ordinary play and queue controls. Totals measure advancing audio, not track lengths. Older retained starts count even when their duration is unknown; Fermata never fills in missing listening.
+
+**Private Listening** in Settings, History, or Now Playing options stops recording without stopping music and stays enabled after relaunch. Turning it off records the next new play, not a private portion of the current song. Remove an individual play in **Playback History**, a complete UTC period in **Listening**, or all recorded activity in Settings. Old compacted time ranges are unavailable rather than partially erased; clear everything for a full reset. All-time rankings reflect the listening this installation actually retained.
+
+Use **Export This Summary…** for a separate unencrypted JSON file of the selected totals and song/artist/album labels. Choose **On My iPhone** for a device-local file. No audio, raw listening events, or file paths are exported; normal organization backups do not contain listening data.
+
 ## Back up and recover a library
 
 1. In **Library → Settings → Library Backup**, choose **Export Backup** and save the JSON file in Files. Choose **On My iPhone** for a device-local copy, or a location you control that will survive removing the app or losing the phone. Keep a separate copy of your authorized original audio.
@@ -118,6 +126,8 @@ Portable tests cover catalog migration, original-byte copying, validation, playl
 For a release, freeze user-facing scope and fix only release-blocking defects unless the maintainer approves an exception. Review previous milestone gates and record explicitly approved deferrals. Require full Swift and iOS evidence for the exact candidate tree. Run manual CI if the exact candidate has no complete selected verification (for example, a docs-only candidate); do not start duplicate Apple jobs for an already verified tree. A successful scope-only check or unsigned build does not establish release acceptance. The maintainer may receive a versioned candidate for later physical acceptance; it is not an accepted or published release. Include the debug/release xtool and native importer/simulator results, not just the workflow summary.
 
 Before shipping on the target phone (use a disposable library or verified recovery data, never the maintainer's only copy):
+
+- [ ] With a user-authorized local file, verify Recap for playback across a pause, seek, natural repeat, interruption, route change and background/lock. Toggle Private Listening mid-track and across relaunch. Verify granular deletion, subsequent Top Tracks and the selected Files JSON export; compare elapsed listening against the observed transport without assuming a physical route was audible.
 
 - [ ] Install, launch, import authorized examples of each codec/container, including a malformed file, renamed duplicate and artwork. Cancel a Files selection; verify previous music is still available.
 - [ ] Select a local folder and, where supported, a Files-provider folder with nested audio files, renamed duplicates, unsupported files and an unavailable item. Confirm progress and final counts, cancel during discovery and during import, and check committed tracks and source bytes remain intact. Retry after a provider or storage failure; verify playback remains responsive throughout.

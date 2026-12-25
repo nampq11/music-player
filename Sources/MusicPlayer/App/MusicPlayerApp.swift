@@ -20,11 +20,15 @@ struct MusicPlayerApp: App {
                                 mode: mode, recentTrackIDs: library.history.lazy.map(\.trackID),
                                 hiddenTrackIDs: library.hiddenTrackIDs)
                         },
-                        onFirstPlay: { library.recordPlay($0) })
+                        onFirstPlay: { library.recordPlay($0, eventID: $1) },
+                        onListeningProgress: { library.checkpointListening($0) })
                 }
                 .onChange(of: library.tracks) { _, tracks in playback.reconcile(with: tracks) }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase != .active { playback.saveState() }
+                    if phase != .active {
+                        playback.checkpointListening()
+                        playback.saveState()
+                    }
                 }
         }
     }

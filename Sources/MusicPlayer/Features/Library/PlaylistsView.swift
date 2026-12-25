@@ -363,29 +363,3 @@ private struct PlaylistMembership: View {
         .accessibilityHint(included ? "Removes from playlist" : "Adds to playlist")
     }
 }
-
-struct HistoryView: View {
-    @Environment(LibraryStore.self) private var library
-    @Environment(PlaybackService.self) private var playback
-
-    var body: some View {
-        let byID = Dictionary(uniqueKeysWithValues: library.tracks.map { ($0.id, $0) })
-        Group {
-            if library.history.isEmpty {
-                ContentUnavailableView(
-                    "No playback history", systemImage: "clock",
-                    description: Text("Songs appear here after playback starts."))
-            } else {
-                List(library.history) { event in
-                    if let track = byID[event.trackID] {
-                        SongRow(track: track, subtitle: event.date.formatted(date: .abbreviated, time: .shortened)) {
-                            playback.select(track, from: [track])
-                        }
-                    }
-                }
-                .listStyle(.plain)
-            }
-        }
-        .navigationTitle("Playback History")
-    }
-}
