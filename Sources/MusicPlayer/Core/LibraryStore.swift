@@ -8,6 +8,7 @@ final class LibraryStore {
     private var catalog = LibraryCatalog()
     private let storage: LibraryStorage?
     private(set) var isImporting = false
+    private(set) var isRefreshingAlbumTags = false
     var errorMessage: String?
 
     /// Playback checkpoints are stored in the library's container, beside its index.
@@ -89,6 +90,26 @@ final class LibraryStore {
             }
         }
         if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+    }
+
+    func refreshAlbumTags() async {
+        guard !isRefreshingAlbumTags, let storage else { return }
+        let missing = tracks.filter { $0.albumTags == nil }
+        guard !missing.isEmpty else { return }
+        isRefreshingAlbumTags = true
+        defer { isRefreshingAlbumTags = false }
+        do {
+            let updates = try await AudioImport.refreshAlbumTags(for: missing, storage: storage)
+            try Task.checkCancellation()
+            if !updates.isEmpty { try commit { $0.applyAlbumTags(updates) } }
+            if updates.count < missing.count {
+                errorMessage = "Some stored files could not be read. Their album details can be refreshed later."
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func removeTrack(_ trackID: UUID) {

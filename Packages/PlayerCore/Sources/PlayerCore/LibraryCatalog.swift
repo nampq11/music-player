@@ -81,6 +81,13 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         tracks.append(track)
     }
 
+    /// Apply a completed scan to the current catalog: a concurrent removal must never resurrect a song.
+    public mutating func applyAlbumTags(_ updates: [UUID: AlbumTags]) {
+        for index in tracks.indices where tracks[index].albumTags == nil {
+            if let tags = updates[tracks[index].id] { tracks[index].albumTags = tags }
+        }
+    }
+
     public mutating func remove(_ trackID: UUID) throws {
         guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { throw CatalogError.notFound }
         tracks.remove(at: index)

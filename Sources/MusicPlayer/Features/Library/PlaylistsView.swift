@@ -25,6 +25,12 @@ struct PlaylistsView: View {
                             .frame(minHeight: 44)
                     }
                 } else {
+                    if library.playlists.contains(where: { !$0.trackIDs.isEmpty }) {
+                        CollectionPlaybackControls(collection: "Your playlists") {
+                            library.songs(in: library.playlists)
+                        }
+                        .padding(.bottom, 8)
+                    }
                     playlistRows
                 }
 
@@ -138,6 +144,9 @@ private struct PlaylistDetail: View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
             let songs = library.songs(in: [playlist])
             List {
+                if !songs.isEmpty {
+                    CollectionPlaybackControls(collection: playlist.name) { songs }
+                }
                 NavigationLink {
                     PlaylistMembership(id: id)
                 } label: {

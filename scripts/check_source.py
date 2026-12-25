@@ -69,7 +69,7 @@ def check_app_sdk(app: Path, expected_sdk: str, simulator: bool) -> None:
 
 
 def check_preview(image: Path) -> None:
-    """Recognize the selected fixture title only in the bottom quarter."""
+    """Check the collection actions and paused mini player in a populated Library screenshot."""
     output = subprocess.check_output(
         ["tesseract", str(image), "stdout", "-l", "eng", "--psm", "11", "tsv"],
         text=True, timeout=30,
@@ -85,7 +85,14 @@ def check_preview(image: Path) -> None:
     # The selected fixture sorts first, outside the region occupied by the mini player.
     if "a quiet orbit" not in " ".join(words).casefold():
         raise ValueError(f"Missing mini player title in bottom quarter of {image.name}")
-    print(f"Verified paused mini player in {image.name}.")
+    upper = " ".join(
+        row["text"] for row in rows
+        if row["level"] == "5" and int(row["top"]) < int(rows[0]["height"]) / 2
+    ).casefold()
+    for action in ("play", "shuffle"):
+        if not re.search(rf"\b{action}\s+all\b", upper):
+            raise ValueError(f"Missing {action.title()} All in Library header of {image.name}")
+    print(f"Verified collection actions and paused mini player in {image.name}.")
 
 
 def main() -> None:

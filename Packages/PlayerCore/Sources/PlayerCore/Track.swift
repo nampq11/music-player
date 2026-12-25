@@ -16,6 +16,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public let bitDepth: Int?
     public let contentHash: String?
     public let artworkAvailable: Bool?
+    public internal(set) var albumTags: AlbumTags?
 
     public init(
         id: UUID = UUID(),
@@ -31,7 +32,8 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         channels: Int? = nil,
         bitDepth: Int? = nil,
         contentHash: String? = nil,
-        artworkAvailable: Bool? = nil
+        artworkAvailable: Bool? = nil,
+        albumTags: AlbumTags? = nil
     ) {
         self.id = id
         self.fileName = fileName
@@ -47,6 +49,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         self.bitDepth = bitDepth
         self.contentHash = contentHash
         self.artworkAvailable = artworkAvailable
+        self.albumTags = albumTags
     }
 
     // The first importer stored the raw Core Audio sample rate, including its zero/unknown sentinel.
@@ -70,9 +73,10 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
             && suffix.utf8.isLowercaseAlphanumeric
     }
 
-    /// Title, artist and album are searched together, ignoring case.
+    /// Include both performing and album artists when searching a compilation.
     public func matches(_ term: String) -> Bool {
         [title, artist, album].contains { $0.localizedCaseInsensitiveContains(term) }
+            || albumTags?.artist?.localizedCaseInsensitiveContains(term) == true
     }
 }
 

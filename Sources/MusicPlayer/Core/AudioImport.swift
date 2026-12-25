@@ -62,6 +62,7 @@ enum AudioImport {
                 let title = await text(.commonIdentifierTitle, in: metadata)
                 let artist = await text(.commonIdentifierArtist, in: metadata)
                 let album = await text(.commonIdentifierAlbumName, in: metadata)
+                let albumTags = try? await readAlbumTags(in: asset)
                 let descs = (try? await stream.load(.formatDescriptions)) ?? []
                 let asbd = descs.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee }
                 let rate = asbd?.mSampleRate
@@ -78,7 +79,7 @@ enum AudioImport {
                     sampleRate: rate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
                     codec: asbd.map { codecName($0.mFormatID) },
                     channels: channelCount > 0 ? channelCount : nil, bitDepth: bits > 0 ? bits : nil,
-                    contentHash: digest, artworkAvailable: artwork)
+                    contentHash: digest, artworkAvailable: artwork, albumTags: albumTags)
             } catch {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.removeItem(at: artworkURL)
@@ -160,6 +161,58 @@ enum AudioImport {
             count += Int64(chunk.count)
         }
         return (hash.finalize().map { String(format: "%02x", $0) }.joined(), count)
+    }
+
+    static func readAlbumTags(in asset: AVURLAsset) async throws -> AlbumTags {
+        let items = try await asset.load(.metadata)
+        return await albumTags(in: items)
+    }
+
+    static func albumTags(in items: [AVMetadataItem]) async -> AlbumTags {
+        var albumArtist: String?
+        for id in [AVMetadataIdentifier.iTunesMetadataAlbumArtist, .id3MetadataBand] {
+            for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: id) {
+                // Release identity must not use a truncated artist name.
+                if let raw = try? await item.load(.stringValue), let valid = AlbumTags(artist: raw).artist {
+                    albumArtist = valid
+                    break
+                }
+            }
+            if albumArtist != nil { break }
+        }
+        let disc = await number(in: items, iTunes: .iTunesMetadataDiscNumber, id3: .id3MetadataPartOfASet)
+        let track = await number(in: items, iTunes: .iTunesMetadataTrackNumber, id3: .id3MetadataTrackNumber)
+        return AlbumTags(artist: albumArtist, disc: disc, track: track)
+    }
+
+    private static func number(in items: [AVMetadataItem], iTunes: AVMetadataIdentifier, id3: AVMetadataIdentifier)
+        async -> UInt16?
+    {
+        for id in [iTunes, id3] {
+            for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: id) {
+                if let value = try? await item.load(.stringValue), let parsed = AlbumTags.number(from: value) {
+                    return parsed
+                }
+                if id == iTunes, let bytes = try? await item.load(.dataValue),
+                    let parsed = AlbumTags.number(from: bytes)
+                {
+                    return parsed
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Read only UUID-owned regular files; nil metadata is retriable, whereas an empty tag set is a completed scan.
+    @concurrent
+    static func refreshAlbumTags(for tracks: [Track], storage: LibraryStorage) async throws -> [UUID: AlbumTags] {
+        var updates: [UUID: AlbumTags] = [:]
+        for track in tracks {
+            try Task.checkCancellation()
+            guard let url = storage.readableAudioURL(for: track) else { continue }
+            updates[track.id] = try? await readAlbumTags(in: LocalAudioAsset.open(url))
+        }
+        return updates
     }
 
     private static func text(_ id: AVMetadataIdentifier, in metadata: [AVMetadataItem]) async -> String? {

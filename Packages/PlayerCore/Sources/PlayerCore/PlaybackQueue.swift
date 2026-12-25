@@ -35,6 +35,18 @@ public struct PlaybackQueue: Sendable {
 
     public init() {}
 
+    /// A collection command replaces the whole queue but never changes the repeat setting.
+    /// Shuffle the first occurrence as well; the regular toggle preserves an already selected song.
+    @discardableResult
+    public mutating func startCollection(_ tracks: [Track], shuffled: Bool) -> Track? {
+        guard !tracks.isEmpty else { return nil }
+        entries = tracks.map { QueueEntry($0) }
+        unshuffledOrder = shuffled ? entries.map(\.id) : nil
+        if shuffled { entries.shuffle() }
+        currentIndex = 0
+        return current
+    }
+
     @discardableResult
     public mutating func replace(with tracks: [Track], startingAt id: UUID) -> Track? {
         let shuffle = isShuffled

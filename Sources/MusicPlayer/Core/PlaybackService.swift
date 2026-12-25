@@ -59,6 +59,11 @@ final class PlaybackService {
         }
     }
 
+    func playCollection(_ tracks: [Track], shuffled: Bool) {
+        guard queue.startCollection(tracks, shuffled: shuffled) != nil else { return }
+        checkpointQueueChange(loadPlaying: true)
+    }
+
     func select(_ track: Track, from tracks: [Track]) {
         guard tracks.contains(where: { $0.id == track.id }) else { return }
         queue.replace(with: tracks, startingAt: track.id)
@@ -105,9 +110,11 @@ final class PlaybackService {
 
     func reconcile(with tracks: [Track]) {
         let old = queue.currentEntryID
-        let entries = queue.entries
+        let previousCount = queue.entries.count
         queue.reconcile(with: tracks)
-        guard queue.entries != entries else { return }
+        // Reconciliation can remove occurrences or refresh metadata, never insert or reorder them.
+        // Metadata alone does not change a checkpoint or require reloading the playing item.
+        guard queue.entries.count != previousCount else { return }
         checkpointQueueChange(loadPlaying: old != queue.currentEntryID ? playbackRequested : nil)
     }
 

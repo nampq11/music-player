@@ -1,4 +1,5 @@
 // Headless Apple-framework smoke test. The temporary PCM fixture is silent; nothing plays.
+import AVFoundation
 import Foundation
 import ImageIO
 import PlayerCore
@@ -153,15 +154,18 @@ struct NativeImportCheck {
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
         defer { try? manager.removeItem(at: root) }
+        try await checkTaggedImport(storage: storage, root: root)
         let bytes = silentWAV()
         let source = root.appendingPathComponent("Source.wav")
         try bytes.write(to: source)
+        try await checkM4AImport(from: source, storage: storage, root: root)
         let track = try await AudioImport.prepare(source, storage: storage)
         guard let copy = storage.audioURL(for: track) else { throw Failure.mismatch("copy path") }
         try require(try Data(contentsOf: copy) == bytes, "copy must match original")
         try require(track.format == "WAV" && track.codec == "Linear PCM", "actual container and codec")
         try require(track.sampleRate == 44_100 && track.channels == 1 && track.bitDepth == 16, "PCM format")
         try require(abs(track.duration - 0.1) <= 1 / 44_100.0 && track.byteCount == bytes.count, "source length")
+        try require(track.albumTags == AlbumTags(), "untagged local file was inspected")
         try require(track.title == "Source" && track.contentHash?.count == 64, "title fallback and fingerprint")
 
         var catalog = try storage.load()
@@ -193,5 +197,75 @@ struct NativeImportCheck {
         print(
             "Passed native import, source properties, content identity, failure cleanup, persistence and removal. No playback."
         )
+    }
+
+    /// ID3v2.3 tags followed by eight MPEG-1 Layer III frames with no coded audio samples.
+    private static func checkTaggedImport(storage: LibraryStorage, root: URL) async throws {
+        var tags = Data()
+        for (frame, text) in [
+            ("TALB", "Two Discs"), ("TPE1", "Guest"), ("TPE2", "Collection"),
+            ("TRCK", "03/12"), ("TPOS", "2/2"),
+        ] {
+            let value = [UInt8(0)] + Array(text.utf8)  // Latin-1 text frame
+            tags.append(contentsOf: frame.utf8)
+            tags.append(contentsOf: [0, 0, 0, UInt8(value.count), 0, 0])
+            tags.append(contentsOf: value)
+        }
+        // The complete tag fits in one synchsafe byte.
+        try require(tags.count < 128, "fixture tag too large")
+        var bytes = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, UInt8(tags.count)])
+        bytes.append(tags)
+        let silentFrame = Data([0xff, 0xfb, 0x90, 0x00]) + Data(repeating: 0, count: 413)
+        for _ in 0..<8 { bytes.append(silentFrame) }
+        let source = root.appendingPathComponent("Tagged.mp3")
+        try bytes.write(to: source)
+        let imported = try await AudioImport.prepare(source, storage: storage)
+        let expected = AlbumTags(artist: "Collection", disc: 2, track: 3)
+        try require(imported.artist == "Guest" && imported.album == "Two Discs", "performer and album")
+        try require(imported.albumTags == expected, "ID3 album artist, disc and track")
+        try FileManager.default.removeItem(at: source)  // Refresh must need only the app-owned copy.
+        let refreshed = try await AudioImport.refreshAlbumTags(for: [imported], storage: storage)
+        try require(refreshed[imported.id] == expected, "refresh from owned copy")
+        guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("tagged copy") }
+        try require(try Data(contentsOf: copy) == bytes, "metadata scan must not rewrite audio")
+        try storage.discard(imported)
+    }
+
+    /// Generate an actual tagged MPEG-4 container from the private silent WAV fixture.
+    private static func checkM4AImport(from silence: URL, storage: LibraryStorage, root: URL) async throws {
+        let file = root.appendingPathComponent("Tagged.m4a")
+        guard
+            let session = AVAssetExportSession(
+                asset: LocalAudioAsset.open(silence), presetName: AVAssetExportPresetAppleM4A)
+        else { throw Failure.mismatch("cannot export silent M4A fixture") }
+        let artist = AVMutableMetadataItem()
+        artist.identifier = .iTunesMetadataAlbumArtist
+        artist.dataType = kCMMetadataBaseDataType_UTF8 as String
+        artist.value = "Collection" as NSString
+
+        let oversizedArtist = AVMutableMetadataItem()
+        oversizedArtist.identifier = .iTunesMetadataAlbumArtist
+        oversizedArtist.dataType = kCMMetadataBaseDataType_UTF8 as String
+        oversizedArtist.value = String(repeating: "a", count: 1025) as NSString
+        let invalid = await AudioImport.albumTags(in: [oversizedArtist])
+        try require(invalid.artist == nil, "oversized album artist must not be truncated into a release identity")
+
+        func number(_ id: AVMetadataIdentifier, _ bytes: [UInt8]) -> AVMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = id
+            item.dataType = kCMMetadataBaseDataType_RawData as String
+            item.value = Data(bytes) as NSData
+            return item
+        }
+        session.metadata = [
+            artist, number(.iTunesMetadataTrackNumber, [0, 0, 0, 3, 0, 12, 0, 0]),
+            number(.iTunesMetadataDiscNumber, [0, 0, 0, 2, 0, 2]),
+        ]
+        try await session.export(to: file, as: .m4a)
+        let imported = try await AudioImport.prepare(file, storage: storage)
+        try require(imported.albumTags == AlbumTags(artist: "Collection", disc: 2, track: 3), "M4A album tags")
+        guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("M4A copy") }
+        try require(try Data(contentsOf: copy) == Data(contentsOf: file), "import must not re-encode M4A")
+        try storage.discard(imported)
     }
 }

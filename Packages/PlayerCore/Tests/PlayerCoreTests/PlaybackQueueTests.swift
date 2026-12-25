@@ -26,6 +26,53 @@ private func track(_ title: String) -> Track {
     #expect(queue.current == first)
 }
 
+@Test func collectionPlaybackKeepsEveryOccurrenceAndRestoresDisplayedOrderAfterShuffle() throws {
+    let first = track("First")
+    let second = track("Second")
+    let songs = [second, first, second]
+    var queue = PlaybackQueue()
+    queue.cycleRepeatMode()
+    let started = queue.startCollection(songs, shuffled: true)
+    let selected = try #require(started)
+    let current = try #require(queue.currentEntryID)
+    #expect(queue.isShuffled && queue.currentIndex == 0 && queue.current == selected)
+    #expect(Set(queue.entries.map(\.id)).count == songs.count)
+    #expect(queue.tracks.filter { $0.id == second.id }.count == 2)
+    let shuffled = queue.entries
+    let bytes = try JSONEncoder().encode(PlaybackBookmark(queue: queue, position: 2))
+    let restored = try JSONDecoder().decode(PlaybackBookmark.self, from: bytes).restore(using: [first, second])
+    var reopened = restored.queue
+    #expect(restored.position == 2 && reopened.isShuffled && reopened.currentEntryID == current)
+    #expect(reopened.entries == shuffled && reopened.repeatMode == .all)
+    reopened.toggleShuffle()
+    #expect(reopened.tracks == songs && reopened.currentEntryID == current && reopened.current == selected)
+    let original = reopened.entries
+    queue.toggleShuffle()
+    #expect(queue.entries == original)
+
+    // Play All explicitly exits an existing shuffle and always starts at the first displayed occurrence.
+    queue.toggleShuffle()
+    #expect(queue.startCollection([first, second], shuffled: false) == first)
+    #expect(
+        queue.tracks == [first, second] && queue.currentIndex == 0 && !queue.isShuffled && queue.repeatMode == .all)
+    #expect(Set(queue.entries.map(\.id)).isDisjoint(with: original.map(\.id)))
+}
+
+@Test func emptyCollectionActionsDoNotInterruptAndSingleTrackShuffleIsReversible() throws {
+    let only = track("Only")
+    var queue = PlaybackQueue()
+    #expect(queue.startCollection([], shuffled: true) == nil && !queue.isShuffled)
+    queue.cycleRepeatMode()
+    queue.cycleRepeatMode()
+    #expect(queue.startCollection([only], shuffled: true) == only)
+    let occurrence = try #require(queue.currentEntryID)
+    #expect(queue.isShuffled && queue.repeatMode == .one && queue.advanceAfterEnd() == only)
+    #expect(queue.startCollection([], shuffled: false) == nil)
+    #expect(queue.currentEntryID == occurrence && queue.isShuffled)
+    queue.toggleShuffle()
+    #expect(queue.entries.count == 1 && queue.currentEntryID == occurrence && !queue.isShuffled)
+}
+
 @Test func emptyAndMissingSelectionAreSafe() {
     var queue = PlaybackQueue()
     #expect(queue.current == nil)
