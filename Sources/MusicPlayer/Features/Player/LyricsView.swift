@@ -35,7 +35,7 @@ struct LyricsView: View {
         let track = playback.currentTrack
         let request = currentRequest
         let occurrence = playback.queue.currentEntryID
-        let content = loaded?.selection == request.selection ? loaded?.content : nil
+        let content = loaded.flatMap { $0.selection == request.selection ? $0.content : nil }
         Group {
             if let track {
                 VStack(spacing: 0) {
@@ -210,14 +210,15 @@ private struct LyricsTextView: View {
     }
 
     @ViewBuilder
-    private func timedRow(_ line: LyricsDocument.TimedLine, highlighted: Bool) -> some View {
+    private func timedRow(_ line: LyricsDocument.TimedLine, active: Bool) -> some View {
+        let highlighted = active && line.hasDisplayText
         let label = Text(verbatim: line.text)
             .font(.title3)
             .fontWeight(highlighted ? .semibold : .regular)
             .foregroundStyle(highlighted ? Color.primary : Color.secondary)
-        if let position = line.seekPosition(in: playback.duration) {
+        if let target = line.seekPosition(in: playback.duration) {
             Button {
-                seek(position)
+                seek(target)
             } label: {
                 label
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -226,7 +227,7 @@ private struct LyricsTextView: View {
             .buttonStyle(.plain)
             .disabled(!playback.hasPlayableItem)
             .accessibilityAddTraits(highlighted ? .isSelected : [])
-            .accessibilityHint("Seek to \(position.formatted(.number.precision(.fractionLength(0...3)))) seconds.")
+            .accessibilityHint("Seek to \(target.formatted(.number.precision(.fractionLength(0...3)))) seconds.")
         } else {
             label
                 .accessibilityAddTraits(highlighted ? .isSelected : [])
@@ -247,9 +248,7 @@ private struct LyricsTextView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(document.timedLines.indices, id: \.self) { index in
-                            let line = document.timedLines[index]
-                            let highlighted = active?.contains(index) == true && line.hasDisplayText
-                            timedRow(line, highlighted: highlighted)
+                            timedRow(document.timedLines[index], active: active?.contains(index) == true)
                                 .id(index)
                         }
                         if !document.untimedLines.isEmpty {
