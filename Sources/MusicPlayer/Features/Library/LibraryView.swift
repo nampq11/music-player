@@ -13,6 +13,7 @@ struct LibraryView: View {
     @State private var showingPlayer = false
     @State private var showingImportReport = false
     @State private var query = ""
+    @State private var recentQueries = RecentTrackSearches()
 
     var body: some View {
         tabs
@@ -68,10 +69,9 @@ struct LibraryView: View {
                 NavigationStack { PlaylistsView() }
             }
             Tab(role: .search) {
-                NavigationStack { SearchView(query: query) }
+                NavigationStack { searchTab }
             }
         }
-        .searchable(text: $query, prompt: "Songs, artists, albums")
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory(isEnabled: playback.currentTrack != nil || library.importReport != nil) {
             NativePlayerAccessory(
@@ -88,12 +88,21 @@ struct LibraryView: View {
                 PlaylistsView()
             }
             legacyTab("Search", icon: "magnifyingglass") {
-                SearchView(query: query)
-                    .searchable(
-                        text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Songs, artists, albums")
+                searchTab
             }
         }
+    }
+
+    // Scope the global search field to its own tab on both OS layouts.
+    private var searchTab: some View {
+        SearchView(query: $query, recentQueries: $recentQueries)
+            .searchable(
+                text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Songs, albums, artists"
+            )
+            .onSubmit(of: .search) {
+                recentQueries.submit(query, privateListening: library.privateListening)
+            }
     }
 
     private func legacyTab<Content: View>(
@@ -114,6 +123,21 @@ struct LibraryView: View {
                 }
             }
             .tabItem { Label(title, systemImage: icon) }
+    }
+}
+
+/// Keep the system-owned header compact where the latest navigation bar supports an inline large title.
+struct LibraryRootTitle: ViewModifier {
+    let title: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let titled = content.navigationTitle(title)
+        if #available(iOS 26.0, *), !typeSize.isAccessibilitySize {
+            titled.toolbarTitleDisplayMode(.inlineLarge)
+        } else {
+            titled.navigationBarTitleDisplayMode(.large)
+        }
     }
 }
 
@@ -288,13 +312,13 @@ private struct MiniPlayer: View {
                 HStack(spacing: 8) {
                     if !compact || !typeSize.isAccessibilitySize {
                         CoverArt(url: library.artworkURL(for: track))
-                            .frame(width: compact ? 34 : 42, height: compact ? 34 : 42)
+                            .frame(width: compact ? 34 : 38, height: compact ? 34 : 38)
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title).font(.subheadline.weight(.medium))
                             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         if !compact {
-                            Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                            Text(track.artist).font(.caption2).foregroundStyle(.secondary)
                                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         }
                     }
@@ -323,7 +347,7 @@ private struct MiniPlayer: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, compact ? 8 : 12)
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .overlay(alignment: .bottom) {
             if !compact {
                 MiniPlayerProgress()
@@ -341,6 +365,8 @@ private struct MiniPlayerProgress: View {
         if playback.duration > 0 {
             ProgressView(value: min(max(0, playback.position), playback.duration), total: playback.duration)
                 .progressViewStyle(.linear)
+                .scaleEffect(x: 1, y: 0.5, anchor: .bottom)
+                .opacity(0.72)
                 .accessibilityHidden(true)
         }
     }

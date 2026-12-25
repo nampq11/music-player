@@ -87,7 +87,7 @@ def check_app_sdk(app: Path, expected_sdk: str, simulator: bool) -> None:
 
 
 def check_preview(image: Path) -> None:
-    """Check the pinned collection, collection actions and paused mini player in a populated Library screenshot."""
+    """Check the uncluttered Library header, pinned collection and paused mini player."""
     output = subprocess.check_output(
         ["tesseract", str(image), "stdout", "-l", "eng", "--psm", "11", "tsv"],
         text=True, timeout=30,
@@ -103,23 +103,58 @@ def check_preview(image: Path) -> None:
     # The selected fixture sorts first, outside the region occupied by the mini player.
     if "a quiet orbit" not in " ".join(words).casefold():
         raise ValueError(f"Missing mini player title in bottom quarter of {image.name}")
-    upper = " ".join(
-        row["text"] for row in rows
+    upper_rows = [
+        row for row in rows
         if row["level"] == "5" and int(row["top"]) < int(rows[0]["height"]) / 2
-    ).casefold()
+    ]
+    upper = " ".join(row["text"] for row in upper_rows).casefold()
     for action in ("play", "shuffle"):
-        if not re.search(rf"\b{action}\s+all\b", upper):
-            raise ValueError(f"Missing {action.title()} All in Library header of {image.name}")
+        if re.search(rf"\b{action}\s+all\b", upper):
+            raise ValueError(f"{action.title()} All belongs in Library options, not the Library header of {image.name}")
+    # The search placeholder contains the same words. Require the actual three
+    # title-case category labels in one left-to-right horizontal row.
+    categories = []
+    for label in ("Songs", "Albums", "Artists"):
+        category = next((row for row in upper_rows if row["text"] == label), None)
+        if category is None:
+            raise ValueError(f"Missing {label} category in Library header of {image.name}")
+        categories.append(category)
+    tops = [int(row["top"]) for row in categories]
+    lefts = [int(row["left"]) for row in categories]
+    if max(tops) - min(tops) > max(int(row["height"]) for row in categories) or not lefts[0] < lefts[1] < lefts[2]:
+        raise ValueError(f"Library categories are not a horizontal row in {image.name}")
     if not re.search(r"\bpins\b", upper) or "quiet studies" not in upper:
         raise ValueError(f"Missing pinned collection in Library header of {image.name}")
-    print(f"Verified pinned collection, collection actions and paused mini player in {image.name}.")
+    if has_global_search_prompt(upper):
+        raise ValueError(f"Global Search field must not appear in the Library header of {image.name}")
+    print(f"Verified uncluttered Library categories, pinned collection and paused mini player in {image.name}.")
+
+
+def has_global_search_prompt(text: str) -> bool:
+    # The actual category strip has no commas; the global field prompt does.
+    return re.search(r"\bsongs\s*,\s*albums\s*,?\s*artists\b", text.casefold()) is not None
+
+
+def check_empty_preview(image: Path) -> None:
+    text = subprocess.check_output(
+        ["tesseract", str(image), "stdout", "-l", "eng", "--psm", "11"],
+        text=True, timeout=30,
+    ).casefold()
+    text = " ".join(text.split())
+    if "your library is empty" not in text or "import music from files" not in text:
+        raise ValueError(f"Missing empty-library import instructions in {image.name}")
+    if has_global_search_prompt(text):
+        raise ValueError(f"Global Search field must not appear in the empty Library: {image.name}")
+    if any(label in text for label in ("play all", "shuffle all", "a quiet orbit")):
+        raise ValueError(f"Unexpected playback controls or fixture in empty Library: {image.name}")
+    print(f"Verified empty-library guidance without populated playback controls in {image.name}.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--app", type=Path, help="Check an unsigned xtool app bundle")
-    modes.add_argument("--previews", nargs=2, type=Path, help="Check light and dark simulator screenshots")
+    modes.add_argument("--previews", nargs=3, type=Path, help="Check light, dark, and empty simulator screenshots")
     parser.add_argument("--sdk", help="Expected version of the selected iOS SDK")
     parser.add_argument("--simulator", action="store_true", help="Check the simulator platform")
     args = parser.parse_args()
@@ -136,8 +171,9 @@ def main() -> None:
 
     if args.previews:
         try:
-            for image in args.previews:
+            for image in args.previews[:2]:
                 check_preview(image)
+            check_empty_preview(args.previews[2])
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             parser.exit(1, f"Preview verification failed: {error}\n")
         return

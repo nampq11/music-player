@@ -26,7 +26,7 @@ struct PlaylistsView: View {
             }
         }
         .buttonStyle(.plain)
-        .navigationTitle(folder?.name ?? "Playlists")
+        .modifier(LibraryRootTitle(title: folder?.name ?? "Playlists"))
         .toolbar {
             if folderID == nil || folder != nil {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -56,23 +56,39 @@ struct PlaylistsView: View {
     private var browser: some View {
         let visible = library.playlists.filter { $0.folderID == folderID }
         let children = library.folders.filter { $0.parentID == folderID }
+        let pinned = folderID == nil && display.showsPins ? pinnedPlaylists : []
+        let artwork = display.showsArtwork ? playlistArtwork(in: visible + pinned) : [:]
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if folderID == nil {
-                    savedCollections.padding(.bottom, 20)
-                    Text("Your playlists")
+                    Text("Collections")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.bottom, 6)
+                    savedCollections.padding(.bottom, 16)
+                    if !pinned.isEmpty {
+                        Text("Pinned")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.bottom, 6)
+                        playlistRows(pinned, artwork: artwork)
+                        Spacer().frame(height: 16)
+                    }
+                    Text("All Playlists")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.bottom, 8)
                     if library.playlists.contains(where: { !$0.trackIDs.isEmpty }) {
-                        CollectionPlaybackControls(collection: "Your playlists") {
+                        CollectionPlaybackControls(collection: "Your playlists", compact: true) {
                             library.songs(in: library.playlists)
                         }
                         .padding(.bottom, 8)
                     }
                 }
                 PlaylistFolderRows(parentID: folderID, folders: children)
-                playlistRows(visible)
+                playlistRows(visible, artwork: artwork)
                 if children.isEmpty && visible.isEmpty {
                     Button {
                         beginCreating()
@@ -103,6 +119,16 @@ struct PlaylistsView: View {
         }
     }
 
+    private var pinnedPlaylists: [Playlist] {
+        let ids = library.pins.compactMap { pin -> UUID? in
+            guard case .playlist(let id) = pin.target else { return nil }
+            return id
+        }
+        guard !ids.isEmpty else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: library.playlists.map { ($0.id, $0) })
+        return ids.compactMap { byID[$0] }
+    }
+
     private var savedCollections: some View {
         VStack(spacing: 0) {
             collectionRow(.favorites, count: library.favoriteIDs.count)
@@ -129,7 +155,7 @@ struct PlaylistsView: View {
                     .frame(width: coverSize, height: coverSize)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(kind.title).font(.body.weight(.medium))
+                    Text(kind.title).font(typeSize.isAccessibilitySize ? .body : .subheadline.weight(.medium))
                     Text(songCountLabel(count)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
@@ -145,10 +171,8 @@ struct PlaylistsView: View {
         }
     }
 
-    private func playlistRows(_ playlists: [Playlist]) -> some View {
-        // Only look for real stored covers when they are visible.
-        let artwork = display.showsArtwork ? playlistArtwork(in: playlists) : [:]
-        return ForEach(playlists) { playlist in
+    private func playlistRows(_ playlists: [Playlist], artwork: [UUID: Track]) -> some View {
+        ForEach(playlists) { playlist in
             HStack(spacing: 4) {
                 NavigationLink {
                     PlaylistDetail(id: playlist.id)
@@ -160,7 +184,8 @@ struct PlaylistsView: View {
                                 .frame(width: coverSize, height: coverSize)
                         }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(playlist.name).font(.body.weight(.medium))
+                            Text(playlist.name).font(
+                                typeSize.isAccessibilitySize ? .body : .subheadline.weight(.medium))
                             Text(songCountLabel(playlist.trackIDs.count)).font(.caption).foregroundStyle(.secondary)
                         }
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -197,6 +222,7 @@ struct PlaylistDetail: View {
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dismiss) private var dismiss
     @Environment(\.libraryDisplay) private var display
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
@@ -206,15 +232,23 @@ struct PlaylistDetail: View {
                 List {
                     if !songs.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 12) {
+                            let layout =
+                                typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                : AnyLayout(HStackLayout(spacing: 12))
+                            layout {
                                 if display.showsArtwork {
                                     let cover = songs.first { $0.artworkAvailable == true }
                                     CoverArt(
                                         url: cover.flatMap { library.artworkURL(for: $0) },
                                         placeholder: "music.note.list"
-                                    ).frame(width: 64, height: 64)
+                                    ).frame(width: 88, height: 88)
                                 }
-                                Text(collectionSummary(songs)).font(.subheadline).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(playlist.name).font(.title2.weight(.semibold))
+                                        .accessibilityAddTraits(.isHeader)
+                                    Text(collectionSummary(songs)).font(.subheadline).foregroundStyle(.secondary)
+                                }
                             }
                             if query.isFiltered {
                                 ScopePlaybackControls(name: playlist.name, scopes: scopes)
@@ -259,6 +293,7 @@ struct PlaylistDetail: View {
                 }
             }
             .navigationTitle(playlist.name)
+            .navigationBarTitleDisplayMode(.inline)
         } else {
             ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list")
         }

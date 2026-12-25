@@ -62,9 +62,9 @@ struct SongRow: View {
                                 if let marker {
                                     Image(systemName: marker)
                                         .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color(uiColor: .systemBackground))
                                         .frame(width: 18, height: 18)
-                                        .background(.background, in: Circle())
+                                        .background(.primary, in: Circle())
                                         .accessibilityHidden(true)
                                 }
                             }
@@ -72,7 +72,8 @@ struct SongRow: View {
                     VStack(alignment: .leading, spacing: compact ? 1 : 3) {
                         HStack(spacing: 5) {
                             Text(track.title)
-                                .fontWeight(current ? .semibold : .regular)
+                                .font(typeSize.isAccessibilitySize ? .body : .subheadline)
+                                .fontWeight(current ? .semibold : .medium)
                                 .foregroundStyle(
                                     current ? AnyShapeStyle(TintShapeStyle()) : AnyShapeStyle(Color.primary)
                                 )
@@ -85,7 +86,7 @@ struct SongRow: View {
                             }
                         }
                         Text(verbatim: notice?.message ?? subtitle ?? track.artist)
-                            .font(compact ? .footnote : .subheadline)
+                            .font(typeSize.isAccessibilitySize ? .subheadline : .caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                         if let duration, typeSize.isAccessibilitySize {

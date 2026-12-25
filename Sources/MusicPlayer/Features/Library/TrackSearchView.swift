@@ -233,9 +233,7 @@ private struct TrackSearchSurface<Content: View>: View {
                     "Search text is too long", systemImage: "magnifyingglass",
                     description: Text("Try a shorter song, album, or artist name."))
             } else if grouped && !query.isFiltered {
-                ContentUnavailableView(
-                    "Search your library", systemImage: "magnifyingglass",
-                    description: Text("Find a song, album, or artist, or open Search options to filter by tag."))
+                content(query, TrackSearchResult(request: request, scopes: .init(results: [], fullCollection: tracks)))
             } else if immediate {
                 content(
                     query, TrackSearchResult(request: request, scopes: .init(results: tracks, fullCollection: tracks)))
@@ -290,6 +288,7 @@ struct ScopedTrackSearch<Content: View>: View {
             content(query, result.scopes)
         }
         .searchable(text: $text, prompt: membership ? "Find songs to add" : "Find in this collection")
+        .submitScope()
     }
 }
 
@@ -321,31 +320,36 @@ struct ScopePlaybackControls: View {
 }
 
 struct SearchView: View {
-    let query: String
+    @Binding var query: String
+    @Binding var recentQueries: RecentTrackSearches
     @Environment(LibraryStore.self) private var library
 
     var body: some View {
-        TrackSearchSurface(tracks: library.tracks, text: query, grouped: true) { _, results in
+        TrackSearchSurface(tracks: library.tracks, text: query, grouped: true) { request, results in
             List {
-                ScopePlaybackControls(name: "Library", scopes: results.scopes)
-                if results.scopes.results.isEmpty {
-                    ContentUnavailableView.search(text: query)
+                if !request.isFiltered {
+                    recentSearches
                 } else {
-                    Section("Songs") { SongRows(tracks: results.scopes.results) }
-                    if !results.artists.isEmpty {
-                        Section("Artists") {
-                            ForEach(results.artists, id: \.key) { artist in
-                                artistLink(artist.key, songCount: artist.value)
+                    ScopePlaybackControls(name: "Library", scopes: results.scopes)
+                    if results.scopes.results.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    } else {
+                        Section("Songs") { SongRows(tracks: results.scopes.results) }
+                        if !results.artists.isEmpty {
+                            Section("Artists") {
+                                ForEach(results.artists, id: \.key) { artist in
+                                    artistLink(artist.key, songCount: artist.value)
+                                }
                             }
                         }
-                    }
-                    if !results.albums.isEmpty {
-                        Section("Albums") {
-                            ForEach(results.albums, id: \.key) { album in
-                                NavigationLink {
-                                    SongCollection(kind: .album(album.key))
-                                } label: {
-                                    AlbumLabel(album: album.key, artwork: library.artworkURL(for: album.value))
+                        if !results.albums.isEmpty {
+                            Section("Albums") {
+                                ForEach(results.albums, id: \.key) { album in
+                                    NavigationLink {
+                                        SongCollection(kind: .album(album.key))
+                                    } label: {
+                                        AlbumLabel(album: album.key, artwork: library.artworkURL(for: album.value))
+                                    }
                                 }
                             }
                         }
@@ -355,6 +359,46 @@ struct SearchView: View {
             .listStyle(.plain)
             .listSectionSpacing(.compact)
         }
-        .navigationTitle("Search")
+        .modifier(LibraryRootTitle(title: "Search"))
+    }
+
+    @ViewBuilder private var recentSearches: some View {
+        if recentQueries.terms.isEmpty {
+            ContentUnavailableView(
+                "Search your library", systemImage: "magnifyingglass",
+                description: Text("Find a song, album, or artist, or open Search options to filter by tag.")
+            )
+            .listRowSeparator(.hidden)
+        } else {
+            Section {
+                ForEach(recentQueries.terms, id: \.self) { term in
+                    Button {
+                        query = term
+                    } label: {
+                        HStack {
+                            Label(term, systemImage: "clock")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "arrow.up.left")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                HStack {
+                    Text("Recent Searches")
+                    Spacer()
+                    Button("Clear") { recentQueries.clear() }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Clear recent searches")
+                }
+                .textCase(nil)
+            }
+        }
     }
 }

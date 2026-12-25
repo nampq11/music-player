@@ -143,3 +143,18 @@ private func sample(
         Issue.record("A canceled query returned results")
     } catch { #expect(error is CancellationError) }
 }
+
+@Test func recentSearchesRetainOnlyBoundedExplicitPublicSubmissions() {
+    var searches = RecentTrackSearches()
+    searches.submit("  Đường về  ", privateListening: false)
+    searches.submit("ĐƯỜNG VỀ", privateListening: false)
+    #expect(searches.terms == ["ĐƯỜNG VỀ"])
+    searches.submit("private song", privateListening: true)
+    searches.submit("   ", privateListening: false)
+    searches.submit(String(repeating: "x", count: TrackQuery.maximumSearchBytes + 1), privateListening: false)
+    #expect(searches.terms == ["ĐƯỜNG VỀ"])
+    for i in 0..<12 { searches.submit("Song \(i)", privateListening: false) }
+    #expect(searches.terms == (4..<12).reversed().map { "Song \($0)" })
+    searches.clear()
+    #expect(searches.terms.isEmpty)
+}

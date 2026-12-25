@@ -10,6 +10,7 @@ enum LibrarySection: String, CaseIterable, Sendable {
 /// Presentation preferences are device-local and do not change library records or playback.
 struct LibraryDisplayOptions: Equatable, Sendable {
     var showsArtwork = true
+    var showsPins = true
     var showsDuration = false
     var compactRows = false
     var defaultSection: LibrarySection = .songs
@@ -17,13 +18,14 @@ struct LibraryDisplayOptions: Equatable, Sendable {
 
 struct LibraryDisplayPreferences: DynamicProperty {
     @AppStorage("library.showArtwork") var showsArtwork = true
+    @AppStorage("library.showPins") var showsPins = true
     @AppStorage("library.showDuration") var showsDuration = false
     @AppStorage("library.compactRows") var compactRows = false
     @AppStorage("library.defaultSection") var defaultSection = LibrarySection.songs
 
     var options: LibraryDisplayOptions {
         LibraryDisplayOptions(
-            showsArtwork: showsArtwork, showsDuration: showsDuration, compactRows: compactRows,
+            showsArtwork: showsArtwork, showsPins: showsPins, showsDuration: showsDuration, compactRows: compactRows,
             defaultSection: defaultSection)
     }
 }
@@ -42,6 +44,7 @@ struct LibraryDisplaySettingsView: View {
                 Toggle("Library artwork", isOn: preferences.$showsArtwork)
                 Toggle("Track duration", isOn: preferences.$showsDuration)
                 Toggle("Compact rows", isOn: preferences.$compactRows)
+                Toggle("Show Pins", isOn: preferences.$showsPins)
             }
             Section {
                 Picker("Default view", selection: preferences.$defaultSection) {

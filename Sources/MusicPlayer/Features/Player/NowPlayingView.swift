@@ -9,7 +9,10 @@ struct NowPlayingView: View {
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var colorScheme
     @State private var detail: Detail?
+
+    private var accent: Color { colorScheme == .dark ? AppAccent.dark : AppAccent.light }
 
     private enum Detail: Hashable, Identifiable {
         case queue, information, lyrics
@@ -89,12 +92,13 @@ struct NowPlayingView: View {
 
     private func listeningView(for track: Track) -> some View {
         GeometryReader { geometry in
-            let coverSide = min(400, max(0, geometry.size.width - 48), max(160, geometry.size.height * 0.54))
+            let coverSide = min(320, max(0, geometry.size.width - 54), max(140, geometry.size.height * 0.48))
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 16) {
                     CoverArt(url: library.artworkURL(for: track))
                         .frame(width: coverSide, height: coverSide)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .shadow(color: .black.opacity(0.10), radius: 12, y: 6)
                     trackHeader(track)
                     SeekControl().id(playback.queue.currentEntryID)
                     transport
@@ -118,7 +122,7 @@ struct NowPlayingView: View {
     private func trackHeader(_ track: Track) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: track.title).font(.title2.weight(.semibold))
+                Text(verbatim: track.title).font(.title2.weight(.bold))
                 Text(verbatim: track.artist).font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,9 +152,9 @@ struct NowPlayingView: View {
             Button(action: playback.toggle) {
                 Image(systemName: playback.playbackRequested ? "pause.fill" : "play.fill")
                     .font(.title)
-                    .frame(width: 72, height: 72)
-                    .foregroundStyle(Color(uiColor: .systemBackground))
-                    .background(Color.primary, in: Circle())
+                    .frame(width: 64, height: 64)
+                    .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+                    .background(accent, in: Circle())
             }
             .accessibilityLabel(playback.playbackRequested ? "Pause" : "Play")
             Spacer(minLength: 0)
@@ -176,9 +180,9 @@ struct NowPlayingView: View {
                 Text(title)
             } icon: {
                 Image(systemName: icon)
-                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                    .foregroundStyle(active ? accent : Color.secondary)
                     .frame(width: 44, height: 44)
-                    .background(active ? Color.primary.opacity(0.1) : Color.clear, in: Circle())
+                    .background(active ? accent.opacity(0.13) : Color.clear, in: Circle())
             }
             .contentShape(Rectangle())
         }
@@ -219,6 +223,7 @@ struct NowPlayingView: View {
                 Label("Queue", systemImage: "list.bullet")
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Queue")
             .frame(maxWidth: .infinity)
         }
         .labelStyle(style)
@@ -235,12 +240,10 @@ private struct ListeningToolLabelStyle: LabelStyle {
     }
 
     func label<Icon: View, Title: View>(icon: Icon, title: Title) -> some View {
-        let layout = largeText ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 2))
-        return layout {
+        HStack(spacing: 8) {
             icon.font(.system(size: 20)).frame(minWidth: 44, minHeight: 44)
-            title.font(largeText ? .body : .caption)
+            if largeText { title.font(.body) }
         }
-        .multilineTextAlignment(.center)
         .frame(minWidth: 44)
     }
 }

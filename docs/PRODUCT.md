@@ -6,7 +6,7 @@ A standalone local music player for people who own or are authorized to use thei
 
 ## Interface principles
 
-Fermata is music-first: no promotional feed, video or decorative content that competes with listening. Keep common controls within comfortable one-handed reach and use progressive disclosure for secondary actions. Navigation should preserve the selected tab, collection, scroll and search context. Prefer reversible actions where supported; confirm destructive operations when undo is not available. Every gesture needs an accessible button or menu equivalent. Support VoiceOver, Dynamic Type, Reduce Motion and the native system appearance. Give listeners control over library presentation without changing their saved organization or playback.
+Fermata is music-first: no promotional feed, video or decorative content that competes with listening. Keep common controls within comfortable one-handed reach and use progressive disclosure for secondary actions. Navigation should preserve the selected tab, collection, scroll and search context. Prefer reversible actions where supported; confirm destructive operations when undo is not available. Every gesture needs an accessible button or menu equivalent. Support VoiceOver, Dynamic Type, Reduce Motion and the native system appearance. Give listeners control over library presentation, including whether Pins are displayed, without changing their saved organization or playback.
 
 ## Product contract
 
