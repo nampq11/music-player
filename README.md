@@ -24,7 +24,10 @@ The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance devi
    python3 scripts/check_source.py
    swift test --package-path Packages/PlayerCore
    xtool dev build
+   python3 scripts/check_source.py --app xtool/MusicPlayer.app --sdk 27.1
    ```
+
+   The SDK check reads the executable, not the advertised toolchain version: both device and simulator builds previously recorded iOS 18.0 as the SDK even with iOS 27.1 installed. The manifest uses xtool's installed iPhoneOS SDK in the standard Linux SwiftPM artifact bundle, or an explicit `MUSIC_PLAYER_SDK_ROOT` for alternate SDK locations. It passes that real path to Clang to correct this [upstream linker issue](https://github.com/xtool-org/xtool/issues/351). Pass the installed SDK version to the check; do not alter executable metadata or raise the deployment target to work around it. On an Apple SDK host, set `MUSIC_PLAYER_SDK_ROOT=$(xcrun --sdk iphoneos --show-sdk-path)` for device builds or use the `iphonesimulator` SDK for simulator builds.
 
    Use `xtool dev build --configuration release` to build the optimized configuration. The unsigned build produces `xtool/MusicPlayer.app`, not an installable App Store release.
 4. For USB installation, install the device tools:
@@ -60,7 +63,7 @@ Stage new Swift files before running the formatter so they are included. The for
 
 ## Verification and release gate
 
-Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. CI requires a compatible installed iOS 27 simulator, installs and launches the app on a fresh profile, then captures empty and populated library screenshots in light and dark appearance using synthetic metadata and a paused silent-file checkpoint. The screenshots are available as the short-lived `simulator-ui-previews` artifact; a native Vision text check requires the selected track's title in the bottom quarter of both populated images. This detects a missing mini player, not general pixel differences or playback behavior. It prefers iPhone 15 and reports the actual model and runtime if a different iPhone profile is required. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
+Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. CI requires a compatible installed iOS 27 simulator, installs and launches the app on a fresh profile, then captures empty and populated library screenshots in light and dark appearance using synthetic metadata and a paused silent-file checkpoint. The screenshots are available as the short-lived `simulator-ui-previews` artifact; a CPU-only native Vision text check requires the selected track's title in the bottom quarter of both populated images. This detects a missing mini player, not general pixel differences or playback behavior. It prefers iPhone 15 and reports the actual model and runtime if a different iPhone profile is required. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
 
 Before shipping on the target phone:
 

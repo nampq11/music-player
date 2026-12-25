@@ -24,7 +24,7 @@
 - Run `swiftlint lint --strict --no-cache` with SwiftLint 0.65.1; see [tool setup](README.md#swift-code-quality). Do not introduce broad rule suppressions or behavior-changing automatic fixes.
 - Run `python3 scripts/check_source.py` for static project checks.
 - Run `swift test --package-path Packages/PlayerCore` for portable unit tests.
-- Run `xtool dev build` for the iOS build.
+- Run `xtool dev build` for the iOS build, then `python3 scripts/check_source.py --app xtool/MusicPlayer.app --sdk 27.1` (use the actual installed iOS SDK version). The Mach-O SDK must match the selected SDK without raising the iOS 18 deployment target.
 - Verify background playback, interruptions, remote controls, and route changes on the physical iPhone.
 - Report commands and their actual results. Never claim unexecuted device tests passed.
 - Keep private files, credentials, and signing artifacts out of version control.

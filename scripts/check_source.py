@@ -1,12 +1,88 @@
 #!/usr/bin/env python3
-"""Check basic project configuration and documentation without the iOS SDK."""
+"""Check project configuration or the SDK recorded in an xtool app bundle."""
+import argparse
 from pathlib import Path
 import plistlib
 import re
+import struct
 
 ROOT = Path(__file__).resolve().parents[1]
 
+def version_tuple(value: int) -> tuple[int, int, int]:
+    return value >> 16, (value >> 8) & 255, value & 255
+
+
+def check_app_sdk(app: Path, expected_sdk: str, simulator: bool) -> None:
+    """Read, never rewrite, the load commands of xtool's thin arm64 executable."""
+    with (app / "Info.plist").open("rb") as stream:
+        info = plistlib.load(stream)
+    executable = info["CFBundleExecutable"]
+    if not isinstance(executable, str) or Path(executable).name != executable:
+        raise ValueError("Invalid bundle executable name")
+    with (app / executable).open("rb") as stream:
+        header = stream.read(32)
+        if len(header) != 32:
+            raise ValueError("Truncated Mach-O header")
+        magic, cpu, _, kind, count, size, _, _ = struct.unpack("<8I", header)
+        if (magic, cpu, kind) != (0xFEEDFACF, 0x0100000C, 2):
+            raise ValueError("Expected a thin arm64 Mach-O executable")
+        if size > 1024 * 1024 or count > size // 8:
+            raise ValueError("Invalid Mach-O load command size")
+        commands = stream.read(size)
+    if len(commands) != size:
+        raise ValueError("Truncated Mach-O load commands")
+
+    versions = []
+    offset = 0
+    for _ in range(count):
+        if offset + 8 > size:
+            raise ValueError("Truncated Mach-O load command")
+        command, length = struct.unpack_from("<2I", commands, offset)
+        if length < 8 or offset + length > size:
+            raise ValueError("Invalid Mach-O load command")
+        if command == 0x32:  # LC_BUILD_VERSION
+            if length < 24:
+                raise ValueError("Truncated LC_BUILD_VERSION")
+            platform, minimum, sdk = struct.unpack_from("<3I", commands, offset + 8)
+            versions.append((platform, version_tuple(minimum), version_tuple(sdk)))
+        offset += length
+    if offset != size or len(versions) != 1:
+        raise ValueError("Expected exactly one LC_BUILD_VERSION")
+    platform, minimum, sdk = versions[0]
+    target = 7 if simulator else 2  # Mach-O platform IDs for iOS simulator and iOS.
+    expected = tuple(int(part) for part in expected_sdk.split("."))
+    if len(expected) > 3 or not expected:
+        raise ValueError("SDK version must have one to three numeric components")
+    expected += (0,) * (3 - len(expected))
+    minimum_text = ".".join(map(str, minimum))
+    sdk_text = ".".join(map(str, sdk))
+    if platform != target or minimum != (18, 0, 0) or sdk != expected:
+        raise ValueError(
+            f"Expected platform {target}, minimum iOS 18.0, SDK {expected_sdk}; "
+            f"got platform {platform}, minimum {minimum_text}, SDK {sdk_text}"
+        )
+    if sdk < (27, 0, 0):
+        raise ValueError("iOS 27 or newer SDK required for the target UI")
+    print(f"Verified Mach-O platform {platform}, minimum {minimum_text}, SDK {sdk_text}.")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", type=Path, help="Check an unsigned xtool app bundle")
+    parser.add_argument("--sdk", help="Expected version of the selected iOS SDK")
+    parser.add_argument("--simulator", action="store_true", help="Check the simulator platform")
+    args = parser.parse_args()
+    if args.app is not None:
+        if not args.sdk:
+            parser.error("--app requires --sdk")
+        try:
+            check_app_sdk(args.app, args.sdk, args.simulator)
+        except (OSError, ValueError, KeyError) as error:
+            parser.exit(1, f"SDK verification failed: {error}\n")
+        return
+    if args.sdk or args.simulator:
+        parser.error("--sdk and --simulator require --app")
+
     with (ROOT / "Info.plist").open("rb") as stream:
         plist = plistlib.load(stream)
     assert "audio" in plist["UIBackgroundModes"], "Background audio mode is missing"
