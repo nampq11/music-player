@@ -136,6 +136,7 @@ jobs:
             Packages/PlayerCore/Sources/PlayerCore/*.swift -emit-module-path "$build_dir/PlayerCore.swiftmodule" \
             -o "$build_dir/libPlayerCore.dylib"
           swiftc -swift-version 6 -target "$target" -parse-as-library -I "$build_dir" -L "$build_dir" -lPlayerCore \
+            Sources/MusicPlayer/Core/LocalLyrics.swift \
             Sources/MusicPlayer/Core/AudioImport.swift Sources/MusicPlayer/Core/NowPlayingArtwork.swift \
             scripts/check_native_import.swift -o "$build_dir/check-import"
           DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import"

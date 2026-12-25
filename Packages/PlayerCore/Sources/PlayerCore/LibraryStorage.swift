@@ -58,8 +58,13 @@ public struct LibraryStorage: Sendable {
     /// Call only for a newly staged track or after its removal from the index was committed.
     public func discard(_ track: Track) throws {
         guard let original = audioURL(for: track) else { throw CatalogError.invalidIndex }
-        try Self.removeRegularFileIfPresent(original)
-        try Self.removeRegularFileIfPresent(artworkURL(for: track.id))
+        // Attempt every owned file, even if one cannot be safely removed.
+        var firstFailure: Error?
+        for url in [original, artworkURL(for: track.id)] {
+            do { try Self.removeRegularFileIfPresent(url) } catch { if firstFailure == nil { firstFailure = error } }
+        }
+        do { try removeLyrics(for: track.id) } catch { if firstFailure == nil { firstFailure = error } }
+        if let firstFailure { throw firstFailure }
     }
 
     private static func removeRegularFileIfPresent(_ url: URL) throws {

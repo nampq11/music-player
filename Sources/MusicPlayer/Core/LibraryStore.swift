@@ -112,6 +112,25 @@ final class LibraryStore {
         }
     }
 
+    func lyrics(for id: UUID) async -> LocalLyrics {
+        guard let storage, let track = tracks.first(where: { $0.id == id }) else { return .unavailable }
+        return await LocalLyrics.load(for: track, from: storage)
+    }
+
+    func importLyrics(_ source: URL, for id: UUID) async throws {
+        guard let storage else { throw CatalogError.invalidIndex }
+        let document = try await LocalLyrics.readSelection(source)
+        try Task.checkCancellation()
+        // Files may stay open while the queue changes or the selected song is deleted.
+        guard tracks.contains(where: { $0.id == id }) else { throw CatalogError.notFound }
+        try storage.saveLyrics(document, for: id)
+    }
+
+    func removeImportedLyrics(for id: UUID) throws {
+        guard let storage, tracks.contains(where: { $0.id == id }) else { throw CatalogError.notFound }
+        try storage.removeLyrics(for: id)
+    }
+
     func removeTrack(_ trackID: UUID) {
         guard let track = tracks.first(where: { $0.id == trackID }), let storage else { return }
         do {

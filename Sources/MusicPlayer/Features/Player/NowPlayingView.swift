@@ -12,7 +12,7 @@ struct NowPlayingView: View {
     @State private var detail: Detail?
 
     private enum Detail: Hashable, Identifiable {
-        case queue, information
+        case queue, information, lyrics
         var id: Self { self }
     }
 
@@ -48,6 +48,7 @@ struct NowPlayingView: View {
                 if playback.currentTrack != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
+                            Button("Lyrics", systemImage: "quote.bubble") { detail = .lyrics }
                             Button {
                                 detail = .information
                             } label: {
@@ -72,6 +73,7 @@ struct NowPlayingView: View {
                     switch detail {
                     case .queue: PlaybackQueueView()
                     case .information: AudioInformationView()
+                    case .lyrics: LyricsView()
                     }
                 }
                 .toolbar {
@@ -222,7 +224,7 @@ private struct ListeningToolLabelStyle: LabelStyle {
     }
 }
 
-private struct SeekControl: View {
+struct SeekControl: View {
     @Environment(PlaybackService.self) private var playback
     @State private var pending: Double?
     @State private var dragging = false

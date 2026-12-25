@@ -89,6 +89,43 @@ struct NativeImportCheck {
         print("Passed local artwork loading, cache reuse, missing/corrupt covers and selection invalidation.")
     }
 
+    /// Use a non-song fixture in an ID3 USLT frame; the accompanying audio contains only silence.
+    private static func checkLocalLyrics(storage: LibraryStorage, root: URL) async throws {
+        let sample = "Fixture value 7"
+        let body = Data([0, 101, 110, 103, 0]) + Data(sample.utf8)  // Encoding, language, empty descriptor, plain text.
+        let tag = Data("USLT".utf8) + Data([0, 0, 0, UInt8(body.count), 0, 0]) + body
+        var bytes = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, UInt8(tag.count)]) + tag
+        let frame = Data([0xff, 0xfb, 0x90, 0x00]) + Data(repeating: 0, count: 413)
+        for _ in 0..<8 { bytes.append(frame) }
+        let source = root.appendingPathComponent("LocalLyrics.mp3")
+        try bytes.write(to: source)
+        let track = try await AudioImport.prepare(source, storage: storage)
+        guard case .embedded(let embedded) = await LocalLyrics.load(for: track, from: storage) else {
+            throw Failure.mismatch("ID3 embedded lyric metadata unavailable")
+        }
+        try require(embedded.untimedLines == [sample], "embedded metadata remains plain text")
+
+        let selection = root.appendingPathComponent("Selected.lrc")
+        let fileBytes = Data("[00:00.10]Fixture value 9".utf8)
+        try fileBytes.write(to: selection)
+        let imported = try await LocalLyrics.readSelection(selection)
+        try storage.saveLyrics(imported, for: track.id)
+        guard case .imported(let restored) = await LocalLyrics.load(for: track, from: storage) else {
+            throw Failure.mismatch("selected local lyric file did not take precedence")
+        }
+        try require(restored.activeRange(at: 0.1) == 0..<1, "selected timestamp")
+        try storage.removeLyrics(for: track.id)
+        guard case .embedded(let fallback) = await LocalLyrics.load(for: track, from: storage) else {
+            throw Failure.mismatch("removing sidecar must restore the embedded fallback")
+        }
+        try require(fallback == embedded, "embedded metadata after removing sidecar")
+        guard let copy = storage.readableAudioURL(for: track) else { throw Failure.mismatch("owned lyric audio path") }
+        try require(try Data(contentsOf: copy) == bytes, "lyrics must not rewrite audio")
+        try require(try Data(contentsOf: selection) == fileBytes, "selected LRC bytes untouched")
+        try storage.discard(track)
+        print("Passed embedded lyric extraction, coordinated local association and removal; no playback.")
+    }
+
     /// Creates an isolated, synthetic library for a paused simulator UI smoke.
     /// Never loaded by the shipping app except through its normal on-disk catalog reader.
     private static func makePreviewLibrary(at root: URL, thumbnail: URL) throws {
@@ -154,6 +191,7 @@ struct NativeImportCheck {
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
         defer { try? manager.removeItem(at: root) }
+        try await checkLocalLyrics(storage: storage, root: root)
         try await checkTaggedImport(storage: storage, root: root)
         let bytes = silentWAV()
         let source = root.appendingPathComponent("Source.wav")
