@@ -274,6 +274,13 @@ struct NativeImportCheck {
         try require(try Data(contentsOf: copy) == bytes, "copy must match original")
         try require(track.format == "WAV" && track.codec == "Linear PCM", "actual container and codec")
         try require(track.sampleRate == 44_100 && track.channels == 1 && track.bitDepth == 16, "PCM format")
+        try require(track.sourceEncoding == .lossless, "classify the observed PCM stream")
+        guard let audioStream = try await LocalAudioAsset.open(source).loadTracks(withMediaType: .audio).first else {
+            throw Failure.mismatch("missing silent PCM stream")
+        }
+        let reportedBitrate = try? await audioStream.load(.estimatedDataRate)
+        let expectedBitrate = reportedBitrate.flatMap { $0.isFinite && $0 > 0 ? Double($0) : nil }
+        try require(track.estimatedBitrate == expectedBitrate, "persist only a reported audio stream bitrate")
         try require(abs(track.duration - 0.1) <= 1 / 44_100.0 && track.byteCount == bytes.count, "source length")
         try require(track.albumTags == AlbumTags(), "untagged local file was inspected")
         try require(track.replayGain == ReplayGainTags(), "untagged ReplayGain header was inspected")

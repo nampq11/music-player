@@ -193,11 +193,7 @@ public struct ListeningLibrary: Equatable, Sendable {
                 return favoriteIDs.contains(track.id)
                     && total?.lastPlayed.map { now.timeIntervalSince($0) >= 30 * 86_400 } == true
             case .neverPlayed: return (total?.plays ?? 0) == 0
-            case .lossless:
-                switch track.codec?.lowercased() {
-                case "flac", "apple lossless (alac)", "alac", "linear pcm", "lpcm", "pcm": return true
-                default: return false
-                }
+            case .lossless: return track.sourceEncoding == .lossless
             case .rediscover: return total?.lastPlayed.map { now.timeIntervalSince($0) >= 90 * 86_400 } == true
             }
         }

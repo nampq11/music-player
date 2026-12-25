@@ -11,7 +11,7 @@ final class PlaybackService {
     private var intent: PlaybackIntent = .paused
     var playbackRequested: Bool { intent.isRequested }
     private(set) var position: Double = 0
-    private(set) var outputSampleRate: Double?
+    private(set) var activeOutput: ActiveAudioOutput?
     private(set) var sleepDeadline: Date?
     private(set) var playbackMode = PlaybackMode.load()
     private(set) var replayGainMode = ReplayGainMode.load()
@@ -39,7 +39,6 @@ final class PlaybackService {
     @ObservationIgnored private var itemID = UUID()
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var seekID: UUID?
-    @ObservationIgnored private var sessionActive = false
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private var autoplayCatalog: (@MainActor () -> LibraryCatalog)?
     @ObservationIgnored private var autoplayTask: Task<Void, Never>?
@@ -378,12 +377,11 @@ final class PlaybackService {
         }
         guard playbackRequested else { return }
         do {
-            if !sessionActive {
+            if activeOutput == nil {
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .default)
                 try session.setActive(true)
-                sessionActive = true
-                outputSampleRate = session.sampleRate > 0 ? session.sampleRate : nil
+                activeOutput = ActiveAudioOutput(session)
             }
             player.play()
         } catch {
@@ -567,8 +565,7 @@ final class PlaybackService {
         suspendListeningInterval()
         intent.interruptionBegan()
         player.pause()
-        sessionActive = false
-        outputSampleRate = nil
+        activeOutput = nil
         isPlaying = false
         bindings.publish(self)
         saveState()
@@ -582,16 +579,45 @@ final class PlaybackService {
         if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
             // Do not suddenly expose private headphone playback through the speaker.
             pause()
-        } else if sessionActive {
-            let rate = AVAudioSession.sharedInstance().sampleRate
-            outputSampleRate = rate > 0 ? rate : nil
+        } else if activeOutput != nil {
+            activeOutput = ActiveAudioOutput(AVAudioSession.sharedInstance())
         }
     }
 
     private func deactivateSession() {
-        guard sessionActive else { return }
+        guard activeOutput != nil else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        sessionActive = false
-        outputSampleRate = nil
+        activeOutput = nil
+    }
+}
+
+/// Captured after activation and on route notifications, never from the playhead clock.
+struct ActiveAudioOutput {
+    let route: String
+    let sampleRate: Double
+    let channels: Int
+
+    init(_ session: AVAudioSession) {
+        let ports = session.currentRoute.outputs.map { port in
+            let name = port.portName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind: String =
+                switch port.portType {
+                case .builtInSpeaker: "Speaker"
+                case .builtInReceiver: "Receiver"
+                case .headphones: "Wired headphones"
+                case .lineOut: "Line out"
+                case .usbAudio: "USB audio"
+                case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: "Bluetooth"
+                case .airPlay: "AirPlay"
+                case .carAudio: "Car audio"
+                default: port.portType.rawValue
+                }
+            if name.isEmpty { return kind }
+            if kind.isEmpty || name.caseInsensitiveCompare(kind) == .orderedSame { return name }
+            return "\(name) (\(kind))"
+        }.filter { !$0.isEmpty }
+        route = ports.isEmpty ? "Unknown" : ports.joined(separator: ", ")
+        sampleRate = session.sampleRate
+        channels = session.outputNumberOfChannels
     }
 }

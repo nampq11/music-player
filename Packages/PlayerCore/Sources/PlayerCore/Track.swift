@@ -14,6 +14,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public let codec: String?
     public let channels: Int?
     public let bitDepth: Int?
+    public let estimatedBitrate: Double?
     public let contentHash: String?
     public let artworkAvailable: Bool?
     public internal(set) var albumTags: AlbumTags?
@@ -36,6 +37,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         codec: String? = nil,
         channels: Int? = nil,
         bitDepth: Int? = nil,
+        estimatedBitrate: Double? = nil,
         contentHash: String? = nil,
         artworkAvailable: Bool? = nil,
         albumTags: AlbumTags? = nil,
@@ -54,6 +56,7 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         self.codec = codec
         self.channels = channels
         self.bitDepth = bitDepth
+        self.estimatedBitrate = estimatedBitrate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         self.contentHash = contentHash
         self.artworkAvailable = artworkAvailable
         self.albumTags = albumTags

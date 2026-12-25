@@ -405,6 +405,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             && track.duration.isFinite && track.duration > 0 && track.byteCount >= 0
             && (track.sampleRate.map { $0.isFinite && $0 > 0 } ?? true) && (track.channels.map { $0 > 0 } ?? true)
             && (track.bitDepth.map { $0 > 0 } ?? true)
+            && (track.estimatedBitrate.map { $0.isFinite && $0 > 0 } ?? true)
             && (track.contentHash.map { hash in
                 hash.isSHA256Hex
             } ?? true)
