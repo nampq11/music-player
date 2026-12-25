@@ -15,51 +15,21 @@ enum SongOrder: String, CaseIterable {
     case newest = "Recently added"
 
     func sorted(_ tracks: [Track]) -> [Track] {
-        if self == .newest { return Array(tracks.reversed()) }
-        return tracks.sorted { a, b in
-            let lhs: String
-            let rhs: String
-            switch self {
-            case .title, .newest:
-                lhs = a.title
-                rhs = b.title
-            case .artist:
-                lhs = a.artist
-                rhs = b.artist
-            case .album:
-                lhs = a.album
-                rhs = b.album
+        switch self {
+        case .album:
+            return AlbumKey.inPlaybackOrder(tracks)
+        case .newest:
+            return Array(tracks.reversed())
+        case .title, .artist:
+            return tracks.sorted { lhs, rhs in
+                if self == .artist {
+                    let order = lhs.artist.localizedStandardCompare(rhs.artist)
+                    if order != .orderedSame { return order == .orderedAscending }
+                }
+                let order = lhs.title.localizedStandardCompare(rhs.title)
+                return order == .orderedSame ? lhs.id.uuidString < rhs.id.uuidString : order == .orderedAscending
             }
-            let order = lhs.localizedStandardCompare(rhs)
-            return order == .orderedSame
-                ? a.title.localizedStandardCompare(b.title) == .orderedAscending
-                : order == .orderedAscending
         }
-    }
-}
-
-struct AlbumKey: Hashable, Sendable {
-    let name: String
-    let artist: String
-
-    init(_ track: Track) {
-        name = track.album
-        artist = track.artist
-    }
-
-    /// Keep one track per release, preferring its first available cover without copying every album's songs.
-    static func representatives(in tracks: some Sequence<Track>) -> [(key: Self, value: Track)] {
-        let albums = Dictionary(tracks.lazy.map { (Self($0), $0) }) { current, next in
-            current.artworkAvailable != true && next.artworkAvailable == true ? next : current
-        }
-        return albums.sorted { ordered($0.key, $1.key) }
-    }
-
-    static func ordered(_ lhs: Self, _ rhs: Self) -> Bool {
-        let byName = lhs.name.localizedStandardCompare(rhs.name)
-        return byName == .orderedSame
-            ? lhs.artist.localizedStandardCompare(rhs.artist) == .orderedAscending
-            : byName == .orderedAscending
     }
 }
 
@@ -270,8 +240,8 @@ struct SongCollection: View {
 
     private var tracksInCollection: [Track] {
         switch kind {
-        case .album(let album): SongOrder.title.sorted(library.tracks.filter { AlbumKey($0) == album })
-        case .artist(let artist): SongOrder.album.sorted(library.tracks.filter { $0.artist == artist })
+        case .album(let album): album.tracks(in: library.tracks)
+        case .artist(let artist): AlbumKey.inPlaybackOrder(library.tracks.filter { $0.artist == artist })
         case .favorites: SongOrder.title.sorted(library.tracks.filter { library.favoriteIDs.contains($0.id) })
         case .recent: library.recentlyPlayed
         }

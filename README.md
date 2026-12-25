@@ -10,6 +10,8 @@ An offline iPhone player for audio files you own or have permission to use. Buil
 
 Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M4A) depend on the **actual container and decoder**, not the extension. AIFF and CAF are also admitted when readable. Unplayable and protected assets are rejected. Identical file bytes are treated as duplicates; different encodings of the same song are not. Only extracted cover thumbnails are resized.
 
+For music imported by earlier versions, open **Library → Settings → Refresh Album Details** to pick up supported album artist, disc and track tags. This reads only the app’s existing copies; no reimport is needed.
+
 ## Ubuntu 24.04: build and deploy
 
 The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance device. Use Swift 6.4, xtool 1.26.0 and the matching iOS SDK. The SDK is a build input; the IDE and xcodebuild are not used.

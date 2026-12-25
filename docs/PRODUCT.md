@@ -7,6 +7,7 @@ A standalone local music player for people who own or are authorized to use thei
 ## Product contract
 
 - Import from Files without moving, rewriting or transcoding the source. Extract available tags, embedded artwork and factual audio properties. Skip byte-identical duplicates; do not infer duplicates from artist or title. Codec support depends on the file, operating system and decoder.
+- Keep compilation tracks together when an album artist is tagged. Play albums in disc/track order and let older libraries refresh these details without reimporting music.
 - Browse by song, album or artist; search the local collection and select a sort order. A confirmed removal affects only the app’s copy, including saved references.
 - Play, pause, seek, skip, reorder and remove queue occurrences independently, including multiple occurrences of one song. Shuffle is reversible and ends when the queue is empty; manually reordering a shuffled queue adopts the displayed sequence. Repeat One repeats at end-of-item, not on an explicit Next.
 - Keep Now Playing and a compact mini player while browsing. Support system media commands, background audio, native route selection, interruption handling and a local sleep timer. Restore queue, modes, selection and playhead paused at launch.

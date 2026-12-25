@@ -252,16 +252,18 @@ private struct SearchRequest: Equatable, Sendable {
     func search() async throws -> SearchResults {
         var matches: [Track] = []
         var artistMatches: [Track] = []
-        var albumMatches: [Track] = []
+        var albumMatches: Set<AlbumKey> = []
         for track in tracks {
             try Task.checkCancellation()
             guard track.matches(term) else { continue }
             matches.append(track)
             if track.artist.localizedCaseInsensitiveContains(term) {
                 artistMatches.append(track)
-                albumMatches.append(track)
-            } else if track.album.localizedCaseInsensitiveContains(term) {
-                albumMatches.append(track)
+                albumMatches.insert(AlbumKey(track))
+            } else if track.album.localizedCaseInsensitiveContains(term)
+                || track.albumTags?.artist?.localizedCaseInsensitiveContains(term) == true
+            {
+                albumMatches.insert(AlbumKey(track))
             }
         }
         try Task.checkCancellation()
@@ -269,7 +271,7 @@ private struct SearchRequest: Equatable, Sendable {
         try Task.checkCancellation()
         let artists = artistCounts(in: artistMatches)
         try Task.checkCancellation()
-        let albums = AlbumKey.representatives(in: albumMatches)
+        let albums = AlbumKey.representatives(in: tracks.lazy.filter { albumMatches.contains(AlbumKey($0)) })
         try Task.checkCancellation()
         return SearchResults(request: self, songs: songs, artists: artists, albums: albums)
     }

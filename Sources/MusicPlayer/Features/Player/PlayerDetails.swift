@@ -225,6 +225,11 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Songs", value: String(library.tracks.count))
                 LabeledContent("Playlists", value: String(library.playlists.count))
+                if library.isRefreshingAlbumTags {
+                    ProgressView("Refreshing album details…")
+                } else if library.tracks.contains(where: { $0.albumTags == nil }) {
+                    Button("Refresh Album Details") { Task { await library.refreshAlbumTags() } }
+                }
             } header: {
                 Text("Local library")
             } footer: {

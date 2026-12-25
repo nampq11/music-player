@@ -36,6 +36,38 @@ struct NativeImportCheck {
         return bytes
     }
 
+    /// ID3v2.3 tags followed by eight MPEG-1 Layer III frames with no coded audio samples.
+    private static func checkTaggedImport(storage: LibraryStorage, root: URL) async throws {
+        var tags = Data()
+        for (frame, text) in [
+            ("TALB", "Two Discs"), ("TPE1", "Guest"), ("TPE2", "Collection"),
+            ("TRCK", "03/12"), ("TPOS", "2/2"),
+        ] {
+            let value = [UInt8(0)] + Array(text.utf8)  // Latin-1 text frame
+            tags.append(contentsOf: frame.utf8)
+            tags.append(contentsOf: [0, 0, 0, UInt8(value.count), 0, 0])
+            tags.append(contentsOf: value)
+        }
+        // The complete tag fits in one synchsafe byte.
+        try require(tags.count < 128, "fixture tag too large")
+        var bytes = Data([73, 68, 51, 3, 0, 0, 0, 0, 0, UInt8(tags.count)])
+        bytes.append(tags)
+        let silentFrame = Data([0xff, 0xfb, 0x90, 0x00]) + Data(repeating: 0, count: 413)
+        for _ in 0..<8 { bytes.append(silentFrame) }
+        let source = root.appendingPathComponent("Tagged.mp3")
+        try bytes.write(to: source)
+        let imported = try await AudioImport.prepare(source, storage: storage)
+        let expected = AlbumTags(artist: "Collection", disc: 2, track: 3)
+        try require(imported.artist == "Guest" && imported.album == "Two Discs", "performer and album")
+        try require(imported.albumTags == expected, "ID3 album artist, disc and track")
+        try FileManager.default.removeItem(at: source)  // Refresh must need only the app-owned copy.
+        let refreshed = try await AudioImport.refreshAlbumTags(for: [imported], storage: storage)
+        try require(refreshed[imported.id] == expected, "refresh from owned copy")
+        guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("tagged copy") }
+        try require(try Data(contentsOf: copy) == bytes, "metadata scan must not rewrite audio")
+        try storage.discard(imported)
+    }
+
     /// Creates an isolated, synthetic library for a paused simulator UI smoke.
     /// Never loaded by the shipping app except through its normal on-disk catalog reader.
     private static func makePreviewLibrary(at root: URL, thumbnail: URL) throws {
@@ -100,6 +132,7 @@ struct NativeImportCheck {
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
         defer { try? manager.removeItem(at: root) }
+        try await checkTaggedImport(storage: storage, root: root)
         let bytes = silentWAV()
         let source = root.appendingPathComponent("Source.wav")
         try bytes.write(to: source)
@@ -109,6 +142,7 @@ struct NativeImportCheck {
         try require(track.format == "WAV" && track.codec == "Linear PCM", "actual container and codec")
         try require(track.sampleRate == 44_100 && track.channels == 1 && track.bitDepth == 16, "PCM format")
         try require(abs(track.duration - 0.1) <= 1 / 44_100.0 && track.byteCount == bytes.count, "source length")
+        try require(track.albumTags == AlbumTags(), "untagged local file was inspected")
         try require(track.title == "Source" && track.contentHash?.count == 64, "title fallback and fingerprint")
 
         var catalog = try storage.load()
