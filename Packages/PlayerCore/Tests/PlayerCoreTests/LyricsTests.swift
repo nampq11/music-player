@@ -64,6 +64,35 @@ import Testing
     #expect(early.activeRange(at: 0) == 0..<1)
 }
 
+@Test func timedLyricSeekTargetsUseSuppliedAdjustedTimesAndRespectBoundaries() throws {
+    let document = try LyricsDocument(
+        text: """
+            [00:00.100]Before start
+            [00:01.250][00:04.500]Repeated fixture
+            [00:02.000]
+            [00:02.500]\t
+            [00:20]After end
+            [00:99]Malformed fixture
+            Untimed fixture
+            [offset:250]
+            """)
+    let lines = document.timedLines
+    #expect(lines.map(\.milliseconds) == [-150, 1000, 1750, 2250, 4250, 19_750])
+    #expect(lines.map(\.hasDisplayText) == [true, true, false, false, true, true])
+    #expect(lines.map { $0.seekPosition(in: 10) } == [0, 1, nil, nil, 4.25, 10])
+    // Blank and whitespace-only boundaries still end the preceding highlight at their supplied times.
+    #expect(document.activeRange(at: 1.75) == 2..<3)
+    #expect(document.activeRange(at: 2.25) == 3..<4)
+    #expect(document.untimedLines == ["[00:99]Malformed fixture", "Untimed fixture"])
+    #expect(document.activeRange(at: try #require(lines[0].seekPosition(in: 10))) == 0..<1)
+    #expect(document.activeRange(at: try #require(lines[4].seekPosition(in: 10))) == 4..<5)
+    // The highlight follows the clamped playhead, not an unreachable line past the audio's end.
+    #expect(document.activeRange(at: try #require(lines[5].seekPosition(in: 10))) == 4..<5)
+    for duration in [0, -1, .nan, .infinity] {
+        #expect(lines.allSatisfy { $0.seekPosition(in: duration) == nil })
+    }
+}
+
 @Test func lyricsRejectLimitsAndMalformedTimeIsNeverTreatedAsValid() throws {
     #expect(throws: LyricsError.tooLarge) {
         try LyricsDocument(text: String(repeating: "x", count: LyricsDocument.maxBytes + 1))

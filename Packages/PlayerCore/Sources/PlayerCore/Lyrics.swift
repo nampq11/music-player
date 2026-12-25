@@ -20,6 +20,14 @@ public struct LyricsDocument: Equatable, Sendable {
     public struct TimedLine: Equatable, Sendable {
         public let milliseconds: Int
         public let text: String
+        /// Whitespace-only cues mark silence without presenting an actionable line.
+        public let hasDisplayText: Bool
+
+        /// Use the supplied, offset-adjusted time; empty boundaries are not seek actions.
+        public func seekPosition(in duration: Double) -> Double? {
+            guard duration.isFinite, duration > 0, hasDisplayText else { return nil }
+            return max(0, min(Double(milliseconds) / 1000, duration))
+        }
     }
 
     public static let maxBytes = 256 * 1024
@@ -46,6 +54,7 @@ public struct LyricsDocument: Equatable, Sendable {
         var displayedBytes = 0
         var cues: [TimedLine] = []
         var plain: [String] = []
+        let hasText: (String) -> Bool = { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         for line in lines {
             if let tag = Self.header(line) {
                 if tag.key == "offset", let value = Int(tag.value), (-86_400_000...86_400_000).contains(value) {
@@ -75,11 +84,14 @@ public struct LyricsDocument: Equatable, Sendable {
                 plain.append(line)
             } else {
                 let words = String(remainder)
-                cues.append(contentsOf: times.map { TimedLine(milliseconds: $0, text: words) })
+                let hasDisplayText = hasText(words)
+                cues.append(
+                    contentsOf: times.map {
+                        TimedLine(milliseconds: $0, text: words, hasDisplayText: hasDisplayText)
+                    })
             }
         }
-        let hasText: (String) -> Bool = { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let hasTimedText = cues.contains { hasText($0.text) }
+        let hasTimedText = cues.contains(where: \.hasDisplayText)
         let hasUntimedText = plain.contains(where: hasText)
         guard hasTimedText || hasUntimedText else { throw LyricsError.empty }
         originalBytes = data
@@ -88,7 +100,9 @@ public struct LyricsDocument: Equatable, Sendable {
         timedLines =
             hasTimedText
             ? cues.sorted { $0.milliseconds < $1.milliseconds }
-                .map { TimedLine(milliseconds: $0.milliseconds - offset, text: $0.text) }
+                .map {
+                    TimedLine(milliseconds: $0.milliseconds - offset, text: $0.text, hasDisplayText: $0.hasDisplayText)
+                }
             : []
         // Keep untimed text without guessing where in the recording it belongs.
         untimedLines = hasUntimedText ? plain : []

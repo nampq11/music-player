@@ -177,6 +177,9 @@ struct NativeImportCheck {
             throw Failure.mismatch("selected local lyric file did not take precedence")
         }
         try require(restored.activeRange(at: 0.1) == 0..<1, "selected timestamp")
+        try require(
+            restored.timedLines.first?.seekPosition(in: track.duration) == min(0.1, track.duration),
+            "selected seek target")
         try storage.removeLyrics(for: track.id)
         guard case .embedded(let fallback) = await LocalLyrics.load(for: track, from: storage) else {
             throw Failure.mismatch("removing sidecar must restore the embedded fallback")
