@@ -210,8 +210,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Verify the paused mini player is visible in both previews
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: |
-          build_dir="$RUNNER_TEMP/native-import-check"
-          DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import" --verify-preview \
+          # CPU-only OCR: Vision fails on this hosted VM even with usesCPUOnly.
+          if ! command -v tesseract >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install tesseract
+          fi
+          tesseract --version
+          python3 scripts/check_source.py --previews \
             "$RUNNER_TEMP/ui-preview/library-light.png" "$RUNNER_TEMP/ui-preview/library-dark.png"
