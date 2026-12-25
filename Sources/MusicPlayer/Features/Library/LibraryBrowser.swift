@@ -33,7 +33,6 @@ struct LibraryBrowser: View {
     private enum Destination: Hashable { case customize, settings }
 
     private var section: LibrarySection { selectedSection ?? display.defaultSection }
-    private var order: SongOrder { library.songOrder }
 
     var body: some View {
         Group {
@@ -57,7 +56,7 @@ struct LibraryBrowser: View {
                     .padding(.vertical, 6)
                     switch section {
                     case .songs:
-                        List { SongRows(tracks: order.sorted(library.tracks)) }
+                        List { SongRows(tracks: library.songOrder.sorted(library.tracks)) }
                             .listStyle(.plain)
                     case .albums: albumBrowser
                     case .artists: artistList
@@ -70,7 +69,8 @@ struct LibraryBrowser: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     if section == .songs && library.tracks.count > 1 {
-                        Picker("Sort songs", selection: Binding(get: { order }, set: library.setSongOrder)) {
+                        Picker("Sort songs", selection: Binding(get: { library.songOrder }, set: library.setSongOrder))
+                        {
                             ForEach(SongOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         Divider()
@@ -98,7 +98,7 @@ struct LibraryBrowser: View {
 
     private var tracksInSection: [Track] {
         switch section {
-        case .songs: order.sorted(library.tracks)
+        case .songs: library.songOrder.sorted(library.tracks)
         case .albums: AlbumKey.inPlaybackOrder(library.tracks)
         case .artists: tracksInArtistOrder(library.tracks)
         }
@@ -235,6 +235,15 @@ enum CollectionKind {
         case .recent: "Recently Played"
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .album: "music.note"
+        case .artist: "person"
+        case .favorites: "heart"
+        case .recent: "clock"
+        }
+    }
 }
 
 struct SongCollection: View {
@@ -288,16 +297,9 @@ struct SongCollection: View {
                 library.tracks.first { AlbumKey($0) == album && $0.artworkAvailable == true }
                     .flatMap { library.artworkURL(for: $0) }
             } else { nil }
-        let symbol: String =
-            switch kind {
-            case .album: "music.note"
-            case .artist: "person"
-            case .favorites: "heart"
-            case .recent: "clock"
-            }
         return layout {
             if display.showsArtwork {
-                CoverArt(url: artwork, placeholder: symbol)
+                CoverArt(url: artwork, placeholder: kind.symbol)
                     .frame(width: 84, height: 84)
             }
             VStack(alignment: .leading, spacing: 4) {

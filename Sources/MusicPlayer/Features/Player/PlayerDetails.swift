@@ -195,17 +195,17 @@ struct SleepTimerMenu: View {
 }
 
 struct AudioInformationView: View {
-    let track: Track?
+    let trackID: UUID?
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(track: Track? = nil) {
-        self.track = track
+    init(trackID: UUID? = nil) {
+        self.trackID = trackID
     }
 
     private var selectedTrack: Track? {
-        guard let id = track?.id ?? playback.currentTrack?.id else { return nil }
+        guard let id = trackID ?? playback.currentTrack?.id else { return nil }
         return library.tracks.first { $0.id == id }
     }
 
@@ -249,9 +249,9 @@ struct AudioInformationView: View {
                 .listStyle(.insetGrouped)
             } else {
                 ContentUnavailableView(
-                    track == nil ? "No song selected" : "Song unavailable", systemImage: "music.note",
+                    trackID == nil ? "No song selected" : "Song unavailable", systemImage: "music.note",
                     description: Text(
-                        track == nil
+                        trackID == nil
                             ? "Select a song to see its audio information."
                             : "This song is no longer in your library."))
             }

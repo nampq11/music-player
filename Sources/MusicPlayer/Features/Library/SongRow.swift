@@ -35,15 +35,15 @@ struct SongRow: View {
 
     var body: some View {
         let current = playback.currentTrack?.id == track.id
-        let marker =
-            if !current || !playback.playbackRequested {
-                "pause.fill"
+        let marker: String? =
+            if current {
+                playback.playbackRequested ? (playback.isPlaying ? "waveform" : "hourglass") : "pause.fill"
             } else {
-                playback.isPlaying ? "waveform" : "hourglass"
+                nil
             }
         let coverSize: CGFloat = compact ? 34 : 42
         let rowHeight: CGFloat = compact ? 44 : 50
-        let duration = timeString(track.duration)
+        let duration = display.showsDuration ? timeString(track.duration) : nil
         HStack(spacing: 0) {
             Button(action: play) {
                 HStack(spacing: 10) {
@@ -51,7 +51,7 @@ struct SongRow: View {
                         CoverArt(url: library.artworkURL(for: track))
                             .frame(width: coverSize, height: coverSize)
                             .overlay(alignment: .bottomTrailing) {
-                                if current {
+                                if let marker {
                                     Image(systemName: marker)
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(.primary)
@@ -69,7 +69,7 @@ struct SongRow: View {
                                     current ? AnyShapeStyle(TintShapeStyle()) : AnyShapeStyle(Color.primary)
                                 )
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                            if current && !display.showsArtwork {
+                            if let marker, !display.showsArtwork {
                                 Image(systemName: marker)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.tint)
@@ -80,12 +80,12 @@ struct SongRow: View {
                             .font(compact ? .footnote : .subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        if display.showsDuration && typeSize.isAccessibilitySize {
+                        if let duration, typeSize.isAccessibilitySize {
                             Text(duration).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                     }
                     Spacer(minLength: 4)
-                    if display.showsDuration && !typeSize.isAccessibilitySize {
+                    if let duration, !typeSize.isAccessibilitySize {
                         Text(duration).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
@@ -95,7 +95,7 @@ struct SongRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(track.title), \(subtitle ?? track.artist)")
             .accessibilityValue(
-                [current ? "Current song" : nil, display.showsDuration ? "Duration \(duration)" : nil]
+                [current ? "Current song" : nil, duration.map { "Duration \($0)" }]
                     .compactMap { $0 }.joined(separator: ", "))
             Menu {
                 QueueActions { [track] }
@@ -154,7 +154,7 @@ struct SongRow: View {
         .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 12))
         .sheet(isPresented: $showingInformation) {
             NavigationStack {
-                AudioInformationView(track: track)
+                AudioInformationView(trackID: track.id)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showingInformation = false }

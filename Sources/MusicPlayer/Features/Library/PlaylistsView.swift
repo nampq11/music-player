@@ -74,18 +74,18 @@ struct PlaylistsView: View {
 
     private var savedCollections: some View {
         VStack(spacing: 0) {
-            collectionRow(.favorites, symbol: "heart", count: library.favoriteIDs.count)
+            collectionRow(.favorites, count: library.favoriteIDs.count)
             Divider().accessibilityHidden(true)
-            collectionRow(.recent, symbol: "clock", count: Set(library.history.lazy.map(\.trackID)).count)
+            collectionRow(.recent, count: Set(library.history.lazy.map(\.trackID)).count)
         }
     }
 
-    private func collectionRow(_ kind: CollectionKind, symbol: String, count: Int) -> some View {
+    private func collectionRow(_ kind: CollectionKind, count: Int) -> some View {
         NavigationLink {
             SongCollection(kind: kind)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: symbol)
+                Image(systemName: kind.symbol)
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(.tint)
                     .frame(width: coverSize, height: coverSize)
@@ -109,12 +109,7 @@ struct PlaylistsView: View {
 
     private var playlistRows: some View {
         // Only look for real stored covers when they are visible.
-        let artwork: [UUID: Track] =
-            if display.showsArtwork {
-                playlistArtwork()
-            } else {
-                [:]
-            }
+        let artwork = display.showsArtwork ? playlistArtwork() : [:]
         return ForEach(library.playlists) { playlist in
             HStack(spacing: 4) {
                 NavigationLink {
@@ -144,7 +139,7 @@ struct PlaylistsView: View {
     }
 
     private func playlistArtwork() -> [UUID: Track] {
-        let wanted = Set(library.playlists.flatMap(\.trackIDs))
+        let wanted = Set(library.playlists.lazy.flatMap(\.trackIDs))
         guard !wanted.isEmpty else { return [:] }
         return Dictionary(
             uniqueKeysWithValues: library.tracks.lazy.filter { $0.artworkAvailable == true && wanted.contains($0.id) }
