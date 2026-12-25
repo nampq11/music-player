@@ -29,11 +29,11 @@ def build(directory: Path) -> None:
     subprocess.run([
         *swiftc, "-emit-module", "-emit-library", "-module-name", "PlayerCore",
         *player_core_sources(), "-emit-module-path", directory / "PlayerCore.swiftmodule",
-        "-o", directory / "libPlayerCore.dylib",
+        "-lsqlite3", "-o", directory / "libPlayerCore.dylib",
     ], check=True)
     subprocess.run([
         *swiftc, "-parse-as-library", "-I", directory, "-L", directory, "-lPlayerCore",
-        *IMPORT_SOURCES, "-o", directory / "check-import",
+        *IMPORT_SOURCES, "-lsqlite3", "-o", directory / "check-import",
     ], check=True)
 
 

@@ -69,6 +69,11 @@ class ScopeTests(unittest.TestCase):
                 with self.subTest(path=path):
                     self.assertEqual(classify([path]), expected)
 
+    def test_sqlite_system_module_requires_both_checks(self):
+        for path in ["Packages/PlayerCore/Sources/CSQLite/module.modulemap",
+                     "Packages/PlayerCore/Sources/CSQLite/shim.h"]:
+            self.assertEqual(classify([path]), (True, True))
+
     def test_native_import_compiler_inputs(self):
         with tempfile.TemporaryDirectory() as directory, patch("build_native_import.subprocess.run") as compiler:
             build(Path(directory) / "native-import-check")
@@ -77,6 +82,8 @@ class ScopeTests(unittest.TestCase):
             return [Path(arg) for arg in call.args[0] if str(arg).endswith(".swift")]
 
         core, smoke = compiler.call_args_list
+        self.assertIn("-lsqlite3", core.args[0])
+        self.assertIn("-lsqlite3", smoke.args[0])
         expected = list(ROOT.glob("Packages/PlayerCore/Sources/PlayerCore/**/*.swift"))
         self.assertTrue(expected)
         self.assertCountEqual(sources(core), expected)

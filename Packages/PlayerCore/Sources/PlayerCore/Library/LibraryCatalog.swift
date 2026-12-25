@@ -10,6 +10,7 @@ public struct PlayEvent: Identifiable, Codable, Equatable, Sendable {
 
 public enum CatalogError: LocalizedError, Equatable {
     case invalidIndex, unknownVersion, invalidName, duplicateName, duplicateTrack, notFound
+    case previousLibrary, storageBusy, storageUnavailable, staleStorage
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +20,11 @@ public enum CatalogError: LocalizedError, Equatable {
         case .duplicateName: "A playlist with this name already exists."
         case .duplicateTrack: "This file is already in the library."
         case .notFound: "This item is no longer in the library."
+        case .previousLibrary:
+            "A previous test library was found. Export its metadata with the older app and keep the original audio separately. Use an explicitly prepared fresh test installation. Nothing was removed."
+        case .storageBusy: "The library is busy. Try again."
+        case .storageUnavailable: "The library could not be saved. Check available storage."
+        case .staleStorage: "The library changed on disk. Close and reopen Fermata before editing."
         }
     }
 }
@@ -47,6 +53,43 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     private let version = 2
 
     public init() {}
+
+    struct Snapshot {
+        var tracks: [Track] = []
+        var playlists: [Playlist] = []
+        var folders: [PlaylistFolder] = []
+        var favoriteIDs: Set<UUID> = []
+        var hiddenTrackIDs: Set<UUID> = []
+        var history: [PlayEvent] = []
+        var listeningArchive = ListeningArchive()
+        var activeListeningEventID: UUID?
+        var pins: [LibraryPin] = []
+        var smartPlaylists: [SmartPlaylist] = []
+        var songOrder: SongOrder?
+    }
+
+    var snapshot: Snapshot {
+        Snapshot(
+            tracks: tracks, playlists: playlists, folders: folders, favoriteIDs: favoriteIDs,
+            hiddenTrackIDs: hiddenTrackIDs, history: history, listeningArchive: listeningArchive,
+            activeListeningEventID: activeListeningEventID, pins: pins, smartPlaylists: smartPlaylists,
+            songOrder: songOrder)
+    }
+
+    init(snapshot: Snapshot) throws {
+        tracks = snapshot.tracks
+        playlists = snapshot.playlists
+        folders = snapshot.folders
+        favoriteIDs = snapshot.favoriteIDs
+        hiddenTrackIDs = snapshot.hiddenTrackIDs
+        history = snapshot.history
+        listeningArchive = snapshot.listeningArchive
+        activeListeningEventID = snapshot.activeListeningEventID
+        pins = snapshot.pins
+        smartPlaylists = snapshot.smartPlaylists
+        songOrder = snapshot.songOrder
+        try validate()
+    }
 
     private enum CodingKeys: String, CodingKey {
         case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders, hiddenTrackIDs,
@@ -82,6 +125,10 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         } else {
             tracks = try decoder.singleValueContainer().decode([Track].self).map(\.migratedFromLegacyArray)
         }
+        try validate()
+    }
+
+    private func validate() throws {
         let ids = Set(tracks.map(\.id))
         guard ids.count == tracks.count, tracks.allSatisfy(Self.validTrack),
             Set(tracks.map { $0.fileName.lowercased() }).count == tracks.count,

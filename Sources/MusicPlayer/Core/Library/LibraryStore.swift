@@ -320,7 +320,7 @@ final class LibraryStore {
         do {
             var updated = catalog
             guard updated.recordPlay(trackID, eventID: eventID) else { return false }
-            try storage.save(updated)
+            try storage.save(updated, replacing: catalog)
             catalog = updated
             return true
         } catch {
@@ -428,7 +428,7 @@ final class LibraryStore {
         guard let storage else { throw CatalogError.invalidIndex }
         var updated = catalog
         try change(&updated)
-        try storage.save(updated)
+        try storage.save(updated, replacing: catalog)
         catalog = updated
     }
 }

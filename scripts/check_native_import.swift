@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import ImageIO
 import PlayerCore
+import SQLite3
 import UniformTypeIdentifiers
 
 @main
@@ -10,6 +11,17 @@ struct NativeImportCheck {
     enum Failure: Error { case mismatch(String) }
 
     private static let previewTrackTitle = "A Quiet Orbit"
+
+    private static func configureFixtureDatabase(_ url: URL, sql: String) throws {
+        var connection: OpaquePointer?
+        let status = sqlite3_open_v2(url.path, &connection, SQLITE_OPEN_READWRITE, nil)
+        guard let connection else { throw Failure.mismatch("open fixture database") }
+        defer { sqlite3_close(connection) }
+        guard status == SQLITE_OK else { throw Failure.mismatch("open fixture database") }
+        guard sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else {
+            throw Failure.mismatch("configure fixture database")
+        }
+    }
 
     private static func require(_ condition: Bool, _ description: String) throws {
         if !condition { throw Failure.mismatch(description) }
@@ -517,19 +529,22 @@ struct NativeImportCheck {
         try require(stopped.imported == 1 && stopped.cancelled == 1, "partial batch counts")
         try require(try storage.load() == catalog && catalog.tracks.count == 3, "partial batch commit retained")
 
-        // Force an atomic index write to fail (a directory cannot be replaced by this JSON file).
-        // This is deterministic on the CI host without filling its disk or touching an actual library.
-        let originalIndex = try Data(contentsOf: storage.index)
-        let preservedIndex = root.appendingPathComponent("Preserved index")
-        try manager.moveItem(at: storage.index, to: preservedIndex)
-        try manager.createDirectory(at: storage.index, withIntermediateDirectories: false)
+        // Fail after earlier catalog row writes and before the final settings update, exercising actual rollback.
+        // The newly copied audio must still be cleaned up by the existing import acceptance boundary.
+        let committedBeforeFailure = try storage.load()
+        try configureFixtureDatabase(
+            storage.index,
+            sql: """
+                CREATE TRIGGER fixture_failure BEFORE UPDATE ON settings
+                BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+                """)
         await AudioImport.runBatch(
             [fourth], storage: storage,
             accept: { try accept($0) }, update: { progress = $0 })
         try require(progress.failed == 1 && progress.imported == 0, "failed transaction counts")
-        try manager.removeItem(at: storage.index)
-        try manager.moveItem(at: preservedIndex, to: storage.index)
-        try require(try Data(contentsOf: storage.index) == originalIndex, "committed catalog bytes preserved")
+        try configureFixtureDatabase(storage.index, sql: "DROP TRIGGER fixture_failure")
+        let reopened = try LibraryStorage(at: storage.root)
+        try require(try reopened.load() == committedBeforeFailure, "committed catalog rows preserved")
         try require(try manager.contentsOfDirectory(atPath: storage.music.path).count == 3, "failed copy cleaned up")
 
         // Inject a low-storage error at the same real acceptance boundary: the candidate's

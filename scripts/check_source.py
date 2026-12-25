@@ -211,6 +211,8 @@ def main() -> None:
 
     assert {path.name for path in (ROOT / "docs").glob("*.md")} == {"PRODUCT.md", "DESIGN.md", "SECURITY.md"}
     assert (ROOT / "Packages/PlayerCore/Package.swift").exists()
+    assert (ROOT / "Packages/PlayerCore/Sources/CSQLite/module.modulemap").exists()
+    assert (ROOT / "Packages/PlayerCore/Sources/CSQLite/shim.h").exists()
     assert player_core_sources(), "No PlayerCore sources found for native import verification"
     for path in IMPORT_SOURCES:
         assert path.is_file(), f"Missing native import source: {path.relative_to(ROOT)}"

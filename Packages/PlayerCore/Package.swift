@@ -8,7 +8,8 @@ let package = Package(
         .library(name: "PlayerCore", targets: ["PlayerCore"])
     ],
     targets: [
-        .target(name: "PlayerCore"),
+        .systemLibrary(name: "CSQLite", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
+        .target(name: "PlayerCore", dependencies: [.target(name: "CSQLite", condition: .when(platforms: [.linux]))]),
         .testTarget(name: "PlayerCoreTests", dependencies: ["PlayerCore"]),
     ]
 )

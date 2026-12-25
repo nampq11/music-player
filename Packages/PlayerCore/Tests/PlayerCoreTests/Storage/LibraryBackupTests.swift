@@ -150,7 +150,7 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     try Data([0]).write(to: storage.root)
     #expect(throws: (any Error).self) { current = try preview.restore(replacing: current, in: storage) }
     #expect(current == original)
-    #expect(try Data(contentsOf: held.appendingPathComponent("library.json")) == before)
+    #expect(try Data(contentsOf: held.appendingPathComponent(storage.index.lastPathComponent)) == before)
 }
 
 @Test func backupPreservesLegacyDuplicateIdentitiesWithoutGuessingAfterReimport() throws {
@@ -171,6 +171,7 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let storage = try LibraryStorage(at: directory)
+    try storage.save(source)
     let preserved = try backup.preview(in: source, fingerprint: fingerprint).restore(replacing: source, in: storage)
     #expect(preserved.playlists.first?.trackIDs == [second.id, first.id])
     #expect(preserved.favoriteIDs == [second.id])
@@ -191,6 +192,7 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     var partlyPreserved = LibraryCatalog()
     try partlyPreserved.insert(first)
     try partlyPreserved.insert(reimport)
+    try storage.save(partlyPreserved)
     let restored = try backup.preview(in: partlyPreserved, fingerprint: fingerprint).restore(
         replacing: partlyPreserved, in: storage)
     #expect(restored.playlists.first?.trackIDs == [reimport.id, first.id])

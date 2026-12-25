@@ -5,35 +5,31 @@ public struct LibraryStorage: Sendable {
     public let root: URL
     public var music: URL { root.appendingPathComponent("Music", isDirectory: true) }
     public var artwork: URL { root.appendingPathComponent("Artwork", isDirectory: true) }
-    public var index: URL { root.appendingPathComponent("library.json") }
+    private let catalogStore: SQLiteCatalog
+    public var index: URL { catalogStore.index }
 
     public init(at root: URL) throws {
         guard root.isFileURL else { throw CatalogError.invalidIndex }
         self.root = root
+        let music = root.appendingPathComponent("Music", isDirectory: true)
+        let artwork = root.appendingPathComponent("Artwork", isDirectory: true)
         for directory in [root, music, artwork] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try Self.requireDirectory(directory)
         }
+        catalogStore = try SQLiteCatalog(root: root)
     }
 
     public func load() throws -> LibraryCatalog {
-        do {
-            let values = try index.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
-            guard values.isSymbolicLink != true, values.isRegularFile == true else { throw CatalogError.invalidIndex }
-            var catalog = try JSONDecoder().decode(LibraryCatalog.self, from: Data(contentsOf: index))
-            if catalog.activeListeningEventID != nil, let progress = loadListeningProgress() {
-                catalog.applyListeningProgress(progress)
-            }
-            return catalog
-        } catch let error where error.isMissingFile {
-            return LibraryCatalog()
+        var catalog = try catalogStore.load()
+        if catalog.activeListeningEventID != nil, let progress = loadListeningProgress() {
+            catalog.applyListeningProgress(progress)
         }
+        return catalog
     }
 
-    public func save(_ catalog: LibraryCatalog) throws {
-        try Self.requireDirectory(root)
-        _ = try Self.regularFilePresent(index)
-        try JSONEncoder().encode(catalog).write(to: index, options: .atomic)
+    public func save(_ catalog: LibraryCatalog, replacing previous: LibraryCatalog? = nil) throws {
+        try catalogStore.save(catalog, replacing: previous)
     }
 
     /// Persist the whole confirmed selection in a single transaction before any caller may unlink files.

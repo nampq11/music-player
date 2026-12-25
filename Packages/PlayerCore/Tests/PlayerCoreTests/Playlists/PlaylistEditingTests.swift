@@ -46,7 +46,7 @@ import Testing
     #expect(catalog == before)
 }
 
-@Test func playlistUpgradePreservesLegacyOrderIdentityAndBytesUntilTheFirstSave() throws {
+@Test func legacyFixtureRemainsDecodableButIsNotMigratedByStorage() throws {
     let a = catalogTrack("A")
     let b = catalogTrack("B")
     var source = LibraryCatalog()
@@ -64,12 +64,16 @@ import Testing
     json["playlists"] = [record]
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let storage = try LibraryStorage(at: directory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     let legacy = try JSONSerialization.data(withJSONObject: json)
-    try legacy.write(to: storage.index)
-    var migrated = try storage.load()
-    #expect(try Data(contentsOf: storage.index) == legacy)
-    #expect(try storage.load() == migrated)
+    let oldIndex = directory.appendingPathComponent("library.json")
+    try legacy.write(to: oldIndex)
+    #expect(throws: CatalogError.previousLibrary) { _ = try LibraryStorage(at: directory) }
+    #expect(try Data(contentsOf: oldIndex) == legacy)
+    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("library.sqlite3").path))
+    // Preserve decoder/backup fixture invariants without changing real on-disk legacy data.
+    var migrated = try JSONDecoder().decode(LibraryCatalog.self, from: legacy)
+    let storage = try LibraryStorage(at: directory.appendingPathComponent("Fresh"))
     #expect(migrated.tracks == source.tracks && migrated.folders == source.folders && migrated.pins == source.pins)
     #expect(migrated.favoriteIDs == [a.id] && migrated.playlists[0].id == playlist)
     let first = migrated.playlists[0].entries
@@ -78,10 +82,8 @@ import Testing
     let repeated = migrated.playlists[0].entries
     #expect(repeated.prefix(2).elementsEqual(first) && Set(repeated.map(\.id)).count == 3)
     try storage.save(migrated)
-    let next = try Data(contentsOf: storage.index)
-    let fields = try #require(JSONSerialization.jsonObject(with: next) as? [String: Any])
-    #expect(fields["version"] as? Int == 2)
     #expect(try storage.load() == migrated)
+    #expect(try Data(contentsOf: oldIndex) == legacy)
 
     for (version, fields): (Int, [String: Any]) in [
         (1, record.merging(["trackIDs": [b.id.uuidString, b.id.uuidString]]) { _, new in new }),
@@ -91,9 +93,8 @@ import Testing
         json["version"] = version
         json["playlists"] = [fields]
         let invalid = try JSONSerialization.data(withJSONObject: json)
-        try invalid.write(to: storage.index)
-        #expect(throws: CatalogError.invalidIndex) { try storage.load() }
-        #expect(try Data(contentsOf: storage.index) == invalid)
+        #expect(throws: CatalogError.invalidIndex) { try JSONDecoder().decode(LibraryCatalog.self, from: invalid) }
+        #expect(try Data(contentsOf: oldIndex) == legacy)
     }
 }
 
