@@ -25,6 +25,12 @@ struct PlaylistsView: View {
                             .frame(minHeight: 44)
                     }
                 } else {
+                    if library.playlists.contains(where: { !$0.trackIDs.isEmpty }) {
+                        CollectionPlaybackControls(collection: "Your playlists") {
+                            library.songs(in: library.playlists)
+                        }
+                        .padding(.bottom, 8)
+                    }
                     playlistRows
                 }
 
@@ -136,9 +142,11 @@ private struct PlaylistDetail: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
-            let byID = Dictionary(uniqueKeysWithValues: library.tracks.map { ($0.id, $0) })
-            let songs = playlist.trackIDs.compactMap { byID[$0] }
+            let songs = library.songs(in: [playlist])
             List {
+                if !songs.isEmpty {
+                    CollectionPlaybackControls(collection: playlist.name) { songs }
+                }
                 NavigationLink {
                     PlaylistMembership(id: id)
                 } label: {

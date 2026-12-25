@@ -59,6 +59,11 @@ final class PlaybackService {
         }
     }
 
+    func playCollection(_ tracks: [Track], shuffled: Bool) {
+        guard queue.startCollection(tracks, shuffled: shuffled) != nil else { return }
+        checkpointQueueChange(loadPlaying: true)
+    }
+
     func select(_ track: Track, from tracks: [Track]) {
         guard tracks.contains(where: { $0.id == track.id }) else { return }
         queue.replace(with: tracks, startingAt: track.id)

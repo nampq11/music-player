@@ -41,6 +41,11 @@ final class LibraryStore {
         return url
     }
 
+    func songs(in playlists: [Playlist]) -> [Track] {
+        let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+        return playlists.flatMap { playlist in playlist.trackIDs.compactMap { byID[$0] } }
+    }
+
     func artworkURL(for track: Track) -> URL? {
         guard track.artworkAvailable == true else { return nil }
         return storage?.artworkURL(for: track.id)

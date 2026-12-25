@@ -33,12 +33,6 @@ enum SongOrder: String, CaseIterable {
     }
 }
 
-/// Each artist with its number of tracks, in display order.
-func artistCounts(in tracks: some Sequence<Track>) -> [(key: String, value: Int)] {
-    let counts = tracks.reduce(into: [String: Int]()) { $0[$1.artist, default: 0] += 1 }
-    return counts.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
-}
-
 struct LibraryBrowser: View {
     let importMusic: () -> Void
     @Environment(LibraryStore.self) private var library
@@ -64,6 +58,9 @@ struct LibraryBrowser: View {
                     browsePicker
                         .padding(.horizontal)
                         .padding(.vertical, 8)
+                    CollectionPlaybackControls(collection: section.rawValue) { tracksInSection }
+                        .padding(.horizontal)
+                        .padding(.bottom, 8)
                     switch section {
                     case .songs:
                         List {
@@ -98,6 +95,14 @@ struct LibraryBrowser: View {
             }
         }
         .navigationDestination(isPresented: $showingSettings) { SettingsView() }
+    }
+
+    private var tracksInSection: [Track] {
+        switch section {
+        case .songs: order.sorted(library.tracks)
+        case .albums: AlbumKey.inPlaybackOrder(library.tracks)
+        case .artists: tracksInArtistOrder(library.tracks)
+        }
     }
 
     @ViewBuilder private var browsePicker: some View {
@@ -232,7 +237,11 @@ struct SongCollection: View {
             if tracks.isEmpty {
                 ContentUnavailableView("No songs yet", systemImage: "music.note.list")
             } else {
-                List { SongRows(tracks: tracks) }.listStyle(.plain)
+                List {
+                    CollectionPlaybackControls(collection: kind.title) { tracks }
+                    SongRows(tracks: tracks)
+                }
+                .listStyle(.plain)
             }
         }
         .navigationTitle(kind.title)
@@ -245,5 +254,33 @@ struct SongCollection: View {
         case .favorites: SongOrder.title.sorted(library.tracks.filter { library.favoriteIDs.contains($0.id) })
         case .recent: library.recentlyPlayed
         }
+    }
+}
+
+/// The same native controls start the exact ordering supplied by each browse surface.
+struct CollectionPlaybackControls: View {
+    let collection: String
+    let tracks: () -> [Track]
+    @Environment(PlaybackService.self) private var playback
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout =
+            typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            Button {
+                playback.playCollection(tracks(), shuffled: false)
+            } label: {
+                Label("Play All", systemImage: "play.fill").frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .accessibilityLabel("Play All, \(collection)")
+            Button {
+                playback.playCollection(tracks(), shuffled: true)
+            } label: {
+                Label("Shuffle All", systemImage: "shuffle").frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .accessibilityLabel("Shuffle All, \(collection)")
+        }
+        .buttonStyle(.bordered)
     }
 }

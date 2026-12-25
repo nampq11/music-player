@@ -107,3 +107,14 @@ public struct AlbumKey: Hashable, Sendable {
         return lhs.id.uuidString < rhs.id.uuidString
     }
 }
+
+/// Artist browsing uses the performer, not the album artist on a compilation.
+public func artistCounts(in tracks: some Sequence<Track>) -> [(key: String, value: Int)] {
+    let counts = tracks.reduce(into: [String: Int]()) { $0[$1.artist, default: 0] += 1 }
+    return counts.sorted { AlbumKey.precedes($0.key, $1.key) }
+}
+
+public func tracksInArtistOrder(_ tracks: [Track]) -> [Track] {
+    let performers = Dictionary(grouping: tracks, by: \.artist)
+    return performers.sorted { AlbumKey.precedes($0.key, $1.key) }.flatMap { AlbumKey.inPlaybackOrder($0.value) }
+}

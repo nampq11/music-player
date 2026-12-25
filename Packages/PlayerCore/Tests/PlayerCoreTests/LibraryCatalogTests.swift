@@ -229,6 +229,8 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     #expect(album.tracks(in: Array(songs.reversed())) == expected)
     #expect(AlbumKey.inPlaybackOrder(songs) == expected + [separate])
     #expect(AlbumKey.representatives(in: songs).map(\.value) == [next, separate])
+    #expect(artistCounts(in: songs).map(\.key) == ["A", "B", "C", "E", "Solo"])
+    #expect(tracksInArtistOrder(songs) == [opening, next, nextDisc, missing, tie1, separate])
     #expect(opening.matches("guEsTs") && !separate.matches("Guests"))
 }
 

@@ -11,6 +11,7 @@ A standalone local music player for people who own or are authorized to use thei
 - Browse by song, album or artist; search the local collection and select a sort order. A confirmed removal affects only the app’s copy, including saved references.
 - Play, pause, seek, skip, reorder and remove queue occurrences independently, including multiple occurrences of one song. Shuffle is reversible and ends when the queue is empty; manually reordering a shuffled queue adopts the displayed sequence. Repeat One repeats at end-of-item, not on an explicit Next.
 - Keep Now Playing and a compact mini player while browsing. Support system media commands, background audio, native route selection, interruption handling and a local sleep timer. Restore queue, modes, selection and playhead paused at launch.
+- Start any nonempty collection with Play All or Shuffle All. Play All starts at the first displayed song; Shuffle All randomizes every occurrence and can be undone without changing the collection. Both retain the repeat setting.
 - Maintain editable local playlists, favorites, recent songs (distinct) and history (repeated playback starts). Keep the newest 500 events. Clearing history also clears recents without changing playlists or audio.
 - Present factual container/codec properties and the negotiated audio-session rate. No optional processing is enabled. Do not promise gapless transitions, normalization, EQ, bit-perfect output or improved sound without verification.
 
