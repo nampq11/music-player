@@ -80,19 +80,18 @@ public struct LyricsDocument: Equatable, Sendable {
         }
         let hasText: (String) -> Bool = { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let hasTimedText = cues.contains { hasText($0.text) }
-        guard hasTimedText || plain.contains(where: hasText) else { throw LyricsError.empty }
+        let hasUntimedText = plain.contains(where: hasText)
+        guard hasTimedText || hasUntimedText else { throw LyricsError.empty }
         originalBytes = data
         // A file containing only empty timestamp markers has no synchronized lyric text.
-        // Otherwise retain blank timed boundaries (silence) and stable file order at simultaneous timestamps.
+        // Otherwise retain blank timed boundaries; Swift's stable sort keeps simultaneous cues in file order.
         timedLines =
             hasTimedText
-            ? cues.enumerated().sorted {
-                $0.element.milliseconds == $1.element.milliseconds
-                    ? $0.offset < $1.offset : $0.element.milliseconds < $1.element.milliseconds
-            }.map { TimedLine(milliseconds: $0.element.milliseconds - offset, text: $0.element.text) }
+            ? cues.sorted { $0.milliseconds < $1.milliseconds }
+                .map { TimedLine(milliseconds: $0.milliseconds - offset, text: $0.text) }
             : []
         // Keep untimed text without guessing where in the recording it belongs.
-        untimedLines = plain.contains(where: hasText) ? plain : []
+        untimedLines = hasUntimedText ? plain : []
     }
 
     /// All lines at the latest elapsed timestamp, including simultaneous lines and explicit empty boundaries.
@@ -145,10 +144,10 @@ public struct LyricsDocument: Equatable, Sendable {
         let tag = line.trimmingCharacters(in: .whitespaces)
         guard tag.first == "[", tag.last == "]" else { return nil }
         let parts = tag.dropFirst().dropLast().split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[1].contains("]"),
-            ["ar", "al", "ti", "au", "by", "re", "ve", "length", "offset"].contains(parts[0].lowercased())
-        else { return nil }
-        return (parts[0].lowercased(), parts[1].trimmingCharacters(in: .whitespaces))
+        guard parts.count == 2, !parts[1].contains("]") else { return nil }
+        let key = parts[0].lowercased()
+        guard ["ar", "al", "ti", "au", "by", "re", "ve", "length", "offset"].contains(key) else { return nil }
+        return (key, parts[1].trimmingCharacters(in: .whitespaces))
     }
 
     private static func timestamp(_ value: Substring) -> Int? {

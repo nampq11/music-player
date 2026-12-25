@@ -8,25 +8,33 @@ struct LyricsView: View {
     @Environment(PlaybackService.self) private var playback
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var loaded: (id: UUID, revision: UUID, content: LocalLyrics)?
+    @State private var loaded: (selection: Selection, content: LocalLyrics)?
     @State private var revision = UUID()
     @State private var pickerTrack: UUID?
     @State private var showingPicker = false
     @State private var importing = false
     @State private var removingTrack: Track?
 
-    private struct Request: Equatable {
-        let id: UUID?
+    private struct Selection: Equatable {
+        let id: UUID
         let revision: UUID
+    }
+
+    private struct Request: Equatable {
+        let selection: Selection?
         let active: Bool
+    }
+
+    private var currentRequest: Request {
+        Request(
+            selection: playback.currentTrack.map { Selection(id: $0.id, revision: revision) },
+            active: scenePhase == .active)
     }
 
     var body: some View {
         let track = playback.currentTrack
-        let request = Request(id: track?.id, revision: revision, active: scenePhase == .active)
-        let content = loaded.flatMap { result in
-            result.id == request.id && result.revision == request.revision ? result.content : nil
-        }
+        let request = currentRequest
+        let content = loaded?.selection == request.selection ? loaded?.content : nil
         Group {
             if let track {
                 VStack(spacing: 0) {
@@ -76,15 +84,13 @@ struct LyricsView: View {
         .task(id: request) {
             // A protected sidecar may not be readable while the phone is locked.
             // Do not retain a transient failure as the song advances in the background.
-            guard request.active, let id = request.id else {
+            guard request.active, let selection = request.selection else {
                 loaded = nil
                 return
             }
-            let value = await library.lyrics(for: id)
-            guard !Task.isCancelled, playback.currentTrack?.id == id, revision == request.revision,
-                scenePhase == .active
-            else { return }
-            loaded = (id, request.revision, value)
+            let value = await library.lyrics(for: selection.id)
+            guard !Task.isCancelled, currentRequest == request else { return }
+            loaded = (selection, value)
         }
         .fileImporter(
             isPresented: $showingPicker,

@@ -82,22 +82,31 @@ public struct ReplayGainTags: Codable, Equatable, Sendable {
 
     /// Do not guess which duplicate field is correct. Ambiguous fields have no effect.
     private struct Fields {
-        var values: [Field: Double] = [:]
-        var seen: Set<Field> = []
+        private enum Value {
+            case parsed(Double)
+            case invalid
+        }
+
+        private var values: [Field: Value] = [:]
 
         mutating func add(_ key: Substring, value: Substring?) {
             guard let field = Field(rawValue: key.lowercased()) else { return }
-            if seen.insert(field).inserted {
-                values[field] = value.flatMap { field.parse(String($0)) }
+            if values[field] == nil, let number = value.flatMap({ field.parse(String($0)) }) {
+                values[field] = .parsed(number)
             } else {
-                values[field] = nil
+                values[field] = .invalid
             }
         }
 
         var tags: ReplayGainTags {
             ReplayGainTags(
-                trackGain: values[.trackGain], albumGain: values[.albumGain],
-                trackPeak: values[.trackPeak], albumPeak: values[.albumPeak])
+                trackGain: number(.trackGain), albumGain: number(.albumGain),
+                trackPeak: number(.trackPeak), albumPeak: number(.albumPeak))
+        }
+
+        private func number(_ field: Field) -> Double? {
+            guard case .parsed(let number)? = values[field] else { return nil }
+            return number
         }
     }
 

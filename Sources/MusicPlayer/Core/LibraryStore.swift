@@ -139,7 +139,7 @@ final class LibraryStore {
         isRefreshingReplayGain = true
         defer { isRefreshingReplayGain = false }
         do {
-            let updates = try await Self.scanReplayGain(missing, storage: storage)
+            let updates = try await AudioImport.refreshReplayGainTags(for: missing, storage: storage)
             try Task.checkCancellation()
             if !updates.isEmpty { try commit { $0.applyReplayGainTags(updates) } }
             if updates.count < missing.count {
@@ -150,19 +150,6 @@ final class LibraryStore {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    @concurrent
-    private static func scanReplayGain(_ tracks: [Track], storage: LibraryStorage) async throws -> [UUID:
-        ReplayGainTags]
-    {
-        var updates: [UUID: ReplayGainTags] = [:]
-        for track in tracks {
-            try Task.checkCancellation()
-            guard let url = storage.readableAudioURL(for: track) else { continue }
-            updates[track.id] = try? ReplayGainTags.read(from: url)
-        }
-        return updates
     }
 
     func removeTrack(_ trackID: UUID) {

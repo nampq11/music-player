@@ -270,10 +270,13 @@ struct NativeImportCheck {
         let expected = AlbumTags(artist: "Collection", disc: 2, track: 3)
         try require(imported.artist == "Guest" && imported.album == "Two Discs", "performer and album")
         try require(imported.albumTags == expected, "ID3 album artist, disc and track")
-        try require(imported.replayGain == ReplayGainTags(trackGain: -6, trackPeak: 1.05), "ID3 ReplayGain metadata")
+        let expectedGain = ReplayGainTags(trackGain: -6, trackPeak: 1.05)
+        try require(imported.replayGain == expectedGain, "ID3 ReplayGain metadata")
         try FileManager.default.removeItem(at: source)  // Refresh must need only the app-owned copy.
         let refreshed = try await AudioImport.refreshAlbumTags(for: [imported], storage: storage)
-        try require(refreshed[imported.id] == expected, "refresh from owned copy")
+        try require(refreshed[imported.id] == expected, "album refresh from owned copy")
+        let refreshedGain = try await AudioImport.refreshReplayGainTags(for: [imported], storage: storage)
+        try require(refreshedGain[imported.id] == expectedGain, "ReplayGain refresh from owned copy")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("tagged copy") }
         try require(try Data(contentsOf: copy) == bytes, "metadata scan must not rewrite audio")
         try storage.discard(imported)

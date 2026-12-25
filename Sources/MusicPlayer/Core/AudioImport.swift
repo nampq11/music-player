@@ -204,14 +204,32 @@ enum AudioImport {
         return nil
     }
 
-    /// Read only UUID-owned regular files; nil metadata is retriable, whereas an empty tag set is a completed scan.
     @concurrent
     static func refreshAlbumTags(for tracks: [Track], storage: LibraryStorage) async throws -> [UUID: AlbumTags] {
-        var updates: [UUID: AlbumTags] = [:]
+        try await scanOwnedTags(tracks, storage: storage) { url in
+            try await readAlbumTags(in: LocalAudioAsset.open(url))
+        }
+    }
+
+    @concurrent
+    static func refreshReplayGainTags(for tracks: [Track], storage: LibraryStorage) async throws -> [UUID:
+        ReplayGainTags]
+    {
+        try await scanOwnedTags(tracks, storage: storage) { url in
+            try ReplayGainTags.read(from: url)
+        }
+    }
+
+    /// Read only UUID-owned regular files; nil metadata is retriable, whereas an empty tag set is a completed scan.
+    @concurrent
+    private static func scanOwnedTags<Tag: Sendable>(
+        _ tracks: [Track], storage: LibraryStorage, read: @Sendable (URL) async throws -> Tag
+    ) async throws -> [UUID: Tag] {
+        var updates: [UUID: Tag] = [:]
         for track in tracks {
             try Task.checkCancellation()
             guard let url = storage.readableAudioURL(for: track) else { continue }
-            updates[track.id] = try? await readAlbumTags(in: LocalAudioAsset.open(url))
+            updates[track.id] = try? await read(url)
         }
         return updates
     }

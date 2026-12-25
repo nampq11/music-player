@@ -134,6 +134,13 @@ private func readTags(_ bytes: Data) throws -> ReplayGainTags {
     ]
     #expect(try readTags(id3(values)) == ReplayGainTags())
     #expect(try readTags(flac(values.map { "\($0.0)=\($0.1)" })) == ReplayGainTags())
+    // Once a field has been seen, another representation cannot make it valid.
+    let malformed = ("replaygain_track_gain", "not a gain")
+    let validGain = ("REPLAYGAIN_TRACK_GAIN", "-7 dB")
+    for pair in [[malformed, validGain], [validGain, malformed]] {
+        #expect(try readTags(id3(pair)) == ReplayGainTags())
+        #expect(try readTags(flac(pair.map { "\($0.0)=\($0.1)" })) == ReplayGainTags())
+    }
     let largeDuplicate = "replaygain_track_gain=" + String(repeating: "1", count: 200)
     #expect(try readTags(flac(["replaygain_track_gain=-7 dB", largeDuplicate])) == ReplayGainTags())
     for value in ["-7", "-7 dB extra", "-99 dB", "1e1 dB", "--7 dB", "0x1p3 dB", "-7,2 dB"] {
