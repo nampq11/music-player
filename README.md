@@ -31,7 +31,7 @@ The backup contains song IDs, byte counts, SHA-256 fingerprints, titles, artists
 
 ## Ubuntu 24.04: build and deploy
 
-The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance device. Use Swift 6.4, xtool 1.26.0 and the matching iOS SDK. The SDK is a build input; the IDE and xcodebuild are not used.
+The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance device. Use Swift 6.4.4, xtool 1.26.0 and the matching iOS SDK. The SDK is a build input; the IDE and xcodebuild are not used.
 
 1. Install [Swift for Linux](https://swift.org/install/linux/) and [xtool 1.26.0](https://github.com/xtool-org/xtool/releases/tag/1.26.0) for your CPU. Put the executable on PATH and verify `swift --version` and `xtool --version`.
 2. Follow the [xtool Linux setup](https://xtool.sh/documentation/xtool/installation-linux/) to obtain the licensed Xcode 27.1 archive from [Apple Developer Downloads](https://developer.apple.com/download/all/?q=Xcode). Keep it outside the repository.
@@ -56,7 +56,7 @@ The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance devi
    sudo apt install usbmuxd libimobiledevice-utils
    ```
 
-5. Unlock the phone, trust the host and enable Developer Mode. Keep the same bundle ID when updating an existing installation; changing the ID creates another sandbox. For a first install, replace the template ID in `xtool.yml` with your own if needed. xtool may prefix development bundle IDs.
+5. Unlock the phone, trust the host and enable Developer Mode. Keep the same effective bundle ID and developer team when updating an existing installation; changing the installed ID creates another sandbox. For a first install, replace the template ID in `xtool.yml` with your own if needed. xtool may prefix development bundle IDs; verify the effective installed ID before upgrading. Do not uninstall the existing app as an installation workaround.
 
    ```sh
    xtool devices --usb --no-wait
@@ -64,7 +64,7 @@ The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance devi
    xtool dev
    ```
 
-   Authenticate with Apple locally. Do not paste account credentials into chat, commit signing files or redistribute the SDK. Build/signing and device support are independent; only a signed installation on hardware can verify playback.
+   Authenticate with Apple locally. Do not paste account credentials into chat, commit signing files or redistribute the SDK. For a release-configuration USB installation from the same checkout, use `xtool dev run --configuration release --usb`. Build/signing and device support are independent; only a signed installation on hardware can verify playback.
 
 ## Swift code quality
 
@@ -95,22 +95,55 @@ Mixed changes run the union of affected jobs; an unavailable or empty diff and m
 
 Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses disposable **silent** WAV, ID3-tagged MP3 and iTunes-tagged M4A fixtures without playback. CI requires a compatible installed iOS 27 simulator, installs and launches the app on a fresh profile, then captures empty and populated library screenshots in light and dark appearance using synthetic metadata and a paused silent-file checkpoint. The screenshots are available as the short-lived `simulator-ui-previews` artifact; a required local Tesseract OCR check (CI-only, installed from Homebrew if absent) requires the two collection actions in the Library header and the selected track’s title in the bottom quarter of both populated images. This detects missing controls, not general pixel differences or playback behavior. It prefers iPhone 15 and reports the actual model and runtime if a different iPhone profile is required. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
 
-Before shipping on the target phone:
+For a release, freeze user-facing scope and fix only release-blocking defects unless the maintainer approves an exception. Review previous milestone gates and record explicitly approved deferrals. Run the manual CI workflow against the exact candidate SHA so both Swift and iOS checks execute, even when only documentation changed. A successful scope-only check or unsigned build does not establish release acceptance. Include the debug/release xtool and native importer/simulator results, not just the workflow summary.
+
+Before shipping on the target phone (use a disposable library or verified recovery data, never the maintainer's only copy):
 
 - [ ] Install, launch, import authorized examples of each codec/container, including a malformed file, renamed duplicate and artwork. Cancel a Files selection; verify previous music is still available.
 - [ ] Select a local folder and, where supported, a Files-provider folder with nested audio files, renamed duplicates, unsupported files and an unavailable item. Confirm progress and final counts, cancel during discovery and during import, and check committed tracks and source bytes remain intact. Retry after a provider or storage failure; verify playback remains responsive throughout.
-- [ ] With authorized originals held separately, export to Files and cancel one restore. Test upgrade and reinstall: reimport originals with new filenames, check the missing-file preview, explicitly confirm replacement, and verify playlist order, favorites, sort and unchanged audio bytes. Keep the backup outside the app’s container.
-- [ ] Disable network; play, pause, resume, seek and advance. Compare source and stored file digests for an authorized test import. Read source properties and active session rate separately.
+- [ ] With authorized originals held separately, export to Files and cancel one restore. Upgrade a supported prior installation in place with the same effective bundle ID and verify tracks, playlists, favorites, artwork, settings and paused checkpoint. Separately, on a disposable reinstall, reimport originals with new filenames, check the missing-file preview, confirm replacement, and verify playlist order, favorites, sort and unchanged audio bytes. Keep the backup outside the app’s container. Test corrupt/unknown-version backups, missing app-owned media, storage exhaustion and interruption; operations must leave a coherent catalog and preserve original Files sources.
+- [ ] In airplane mode (Wi-Fi off) and under a recorded poor connection, browse, search and play already-imported tracks. Exercise pause/resume, rapid seeks/skips and automatic advances. Compare SHA-256 digests of originals and stored copies before and after representative library operations. Read source properties and active session rate separately.
 - [ ] With VoiceOver on, check the collection-specific Play All and Shuffle All labels, focus order, light/dark appearance and largest text size. Start a tagged multi-disc compilation and a playlist; verify the first song, shuffle/unshuffle, return from background, and paused restoration. Empty collections have no playback controls.
 - [ ] Create/edit a playlist, favorite a song, review history, reorder a repeated song in the queue, exercise all repeat/shuffle states and timer expiry. Remove the current track and reopen the app; verify paused restoration and intact originals.
 - [ ] On both Lock Screen and Control Center, switch between two authorized tracks with different covers, then one without a cover. The artwork should follow immediately or clear while loading; verify pause/resume, seek, next and previous still work.
 - [ ] Open Lyrics on tracks with authorized embedded text, timed and untimed .lrc files, and no lyrics. Verify association persists offline, malformed input leaves the prior association intact, seeking/repeating/changing songs highlights only supplied times, VoiceOver reads the current-line state, and removal does not affect the original audio or selected lyric file.
-- [ ] Lock the display. Test an interruption with and without an end notification, manual recovery, wired disconnect without speaker leakage, Bluetooth and AirPlay changes, and sleep timer expiry while locked.
-- [ ] Check VoiceOver, large Dynamic Type, Reduce Motion, light/dark appearance, native tab minimization, persistent mini player, search and queue presentation, responsiveness, storage failure, peak memory on a large embedded cover and sustained energy on a representative library.
+- [ ] Run at least 60 minutes of locked/background playback with automatic transitions, playlists, shuffle, repeat and queue changes; measure sleep timer expiry in a separate locked run if needed. Test interruptions with and without an end notification, manual recovery, unreadable-track recovery, wired disconnect without speaker leakage, Bluetooth and AirPlay changes; record any unavailable route. Terminate/relaunch after an interruption and in each repeat mode; restoration must remain paused.
+- [ ] Review Library, Albums/Artists, Search, Playlists, Favorites, Now Playing, Queue, Settings, import/progress, metadata and Lyrics in light/dark appearance. Verify VoiceOver labels/order/actions, large Dynamic Type, Reduce Motion, state announcements and truncation; exercise empty/loading/no-results, missing artwork, error and large-library states. Observe the steps to find music, add to queue, return from Now Playing, change collections and resume. Aim for one gesture or at most two deliberate taps for common queue actions where practical, with discoverable menu/button alternatives. Verify appropriate tab/scroll/search context retention, mini-player persistence and nonblocking feedback.
 - [ ] With authorized tagged and untagged files, test ReplayGain Off, Track and Album, including positive requested gain, missing/malformed tags, mode persistence, transitions, system volume, remote commands and speaker, wired, Bluetooth and AirPlay routes. Confirm available attenuation, not full normalization; record actual device measurements/limitations and check original bytes.
-
 - [ ] In Library Storage, compare audio sizes for an authorized import, select multiple songs including the current song, confirm removal and reopen the app. Verify playlists, history, favorites, queue restoration and original files; check responsiveness on a representative large library and a failed/partial storage removal.
 
+- [ ] Repeat the [physical performance protocol](docs/DESIGN.md#physical-measurement-protocol) for launch, search/scroll, import, playback latency/seek/transitions and queue persistence at 1k/10k entries. Compare measured device baselines, including peak memory for large embedded covers, CPU, energy and catalog/checkpoint write stalls. Agree practical regression limits after measurement; an aspirational target is not a PASS.
+
 ReplayGain attenuation requires physical output verification. There is no verified gapless, full loudness normalization, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
+
+### Prepare and accept a release candidate
+
+1. After release blockers are addressed, prepare a versioned candidate with maintainer approval. Set `CFBundleShortVersionString` to `1.0.0` and a chosen, increasing `CFBundleVersion` in `Info.plist` ([xtool Info.plist configuration](https://xtool.sh/documentation/xtool/control/)). Declare both values explicitly instead of relying on generated defaults. Keep the configured bundle ID unchanged; the `version: 1` field in `xtool.yml` is the configuration schema, not the app version. Record the candidate commit and verify a clean checkout.
+2. From that checkout on Ubuntu, run the documented source, format, lint and core checks. Record toolchain versions, SDK status, and build and inspect the candidate:
+
+   ```sh
+   git rev-parse HEAD
+   git status --short
+   swift --version
+   xtool --version
+   xtool sdk status
+   xtool dev build --configuration release
+   python3 scripts/check_source.py --app xtool/MusicPlayer.app --sdk 27.1
+   python3 - <<'PYTHON'
+   import plistlib
+   with open("Info.plist", "rb") as f:
+       source = plistlib.load(f)
+   with open("xtool/MusicPlayer.app/Info.plist", "rb") as f:
+       built = plistlib.load(f)
+   assert source["CFBundleShortVersionString"] == "1.0.0"
+   for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+       assert built[key] == source[key], key
+   print(built["CFBundleIdentifier"], built["CFBundleShortVersionString"], built["CFBundleVersion"])
+   PYTHON
+   ```
+
+   Compare the unsigned bundle identifier and the subsequent effective signed identifier with the intended existing installation; use the actual installed SDK version in the check. No SDK or executable version rewriting. On the trusted iPhone, run the [upgrade and device procedure above](#verification-and-release-gate) using the locally signed release build. The hosted CI unsigned app is not a distributable signed installation.
+3. Record acceptance in the release issue: exact SHA, PASS/FAIL/BLOCKED by gate, commands and actual results, CI evidence links, device/iOS/routes, anonymized fixture descriptors, measured baselines, residual limitations and explicitly approved deferrals. Review dependencies, privacy and security controls, including history/logs and the [artifact boundaries](docs/SECURITY.md#residual-risks-and-distribution). Do not publish real-library screenshots, private audio or signing material. If anything changes after verification, verify the new candidate. Obtain maintainer acceptance of that exact revision.
+4. Prepare concise English release notes from the integrated [changelog](CHANGELOG.md), covering installation/upgrade and supported formats/features, measured device/OS scope, limitations and links to the accepted revision and evidence. Coordinate the release version/date and changelog before final candidate acceptance so the accepted tree matches its documentation. The intended tag is `v1.0.0`; only after explicit publication approval create the tag on the accepted SHA and the GitHub Release from that tag. Verify the tag target, release link and version/build consistency. Source distribution remains separate from signed app distribution; upload no app artifact unless its public distribution rights and contents are explicitly reviewed and approved. Do not close the milestone until the release gates pass or are explicitly deferred.
 
 [Product](docs/PRODUCT.md) · [Architecture and engine decision](docs/DESIGN.md) · [Security](docs/SECURITY.md) · [Development instructions](AGENTS.md)
