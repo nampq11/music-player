@@ -16,16 +16,20 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 - Import individual files and folders through Files, with bounded discovery, progress, cancellation, and categorized results. Hidden items and package contents are excluded from folder discovery, and committed imports remain available after cancellation. ([#12](https://github.com/nampq11/music-player/issues/12))
 - View logical library storage usage and confirm removal of multiple app-owned songs without deleting original Files sources. Unindexed files are reported, not automatically deleted. ([#13](https://github.com/nampq11/music-player/issues/13))
 - Export a local metadata-only backup and preview recovery of playlists, favorites, and library sort against independently retained original audio files. No account or audio upload is required. ([#14](https://github.com/nampq11/music-player/issues/14))
-- Read supported embedded lyrics and import authorized local LRC files, highlighting supplied timestamps without fetching lyrics online. ([#15](https://github.com/nampq11/music-player/issues/15))
-- Optional Track and Album ReplayGain attenuation for supported ID3 and FLAC tags, Off by default. It does not boost quieter audio or change the system volume or imported bytes. Physical output verification remains outstanding. ([#11](https://github.com/nampq11/music-player/issues/11))
+- Read supported embedded lyrics and import authorized local LRC files, highlighting supplied timestamps without fetching lyrics online; tap a nonblank timed line to seek without changing playback intent. ([#15](https://github.com/nampq11/music-player/issues/15))
+- Direct Playback bypasses optional processing by default. Enhanced Playback enables optional Track and Album ReplayGain attenuation for supported ID3 and FLAC tags (Off by default); switching to Direct retains the saved gain choice, and prior explicit opt-ins migrate to Enhanced. Gain does not boost quieter audio or change the system volume or imported bytes. Physical output verification remains outstanding. ([#11](https://github.com/nampq11/music-player/issues/11))
 
 ### Changed
+
+- Refine the native Library, Playlists, Search, Mini Player, Now Playing, Queue, and Track Info screens. Add device-local library display controls for artwork, duration, compact rows and the initial browse view; preserve saved organization, playback and queue behavior. Physical-device verification remains outstanding. ([#59](https://github.com/nampq11/music-player/pull/59))
 
 - Order albums by disc and track for supported ID3 and iTunes tags, group compilations by album artist when available, and use a consistent fallback for missing tags. Older libraries can refresh uninspected album details without reimporting or rewriting audio. ([#5](https://github.com/nampq11/music-player/issues/5))
 
 ### Fixed
 
 - Keep an empty queue unshuffled after restoring a checkpoint whose previously saved tracks are no longer available. ([#6](https://github.com/nampq11/music-player/issues/6))
+
+- Correct folder import containment for verified equivalent Darwin path representations without permitting traversal or symbolic links. ([#57](https://github.com/nampq11/music-player/pull/57))
 
 ### Security
 
