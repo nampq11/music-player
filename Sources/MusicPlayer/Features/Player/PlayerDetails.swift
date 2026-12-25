@@ -225,6 +225,7 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Songs", value: String(library.tracks.count))
                 LabeledContent("Playlists", value: String(library.playlists.count))
+                NavigationLink("Library Storage") { LibraryStorageView() }
                 if library.isRefreshingAlbumTags {
                     ProgressView("Refreshing album details…")
                 } else if library.tracks.contains(where: { $0.albumTags == nil }) {

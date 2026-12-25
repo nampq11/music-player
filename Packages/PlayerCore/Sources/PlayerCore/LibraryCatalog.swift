@@ -89,11 +89,19 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     public mutating func remove(_ trackID: UUID) throws {
-        guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { throw CatalogError.notFound }
-        tracks.remove(at: index)
-        favoriteIDs.remove(trackID)
-        history.removeAll { $0.trackID == trackID }
-        for index in playlists.indices { playlists[index].trackIDs.removeAll { $0 == trackID } }
+        guard !removeTracks([trackID]).isEmpty else { throw CatalogError.notFound }
+    }
+
+    /// The confirmed selection is intersected with the current catalog, never restored from a stale snapshot.
+    public mutating func removeTracks(_ ids: Set<UUID>) -> [Track] {
+        let removed = tracks.filter { ids.contains($0.id) }
+        guard !removed.isEmpty else { return [] }
+        let removedIDs = Set(removed.map(\.id))
+        tracks.removeAll { removedIDs.contains($0.id) }
+        favoriteIDs.subtract(removedIDs)
+        history.removeAll { removedIDs.contains($0.trackID) }
+        for index in playlists.indices { playlists[index].trackIDs.removeAll { removedIDs.contains($0) } }
+        return removed
     }
 
     public mutating func toggleFavorite(_ trackID: UUID) throws {

@@ -15,6 +15,8 @@ Use **Play All** for the displayed order or **Shuffle All** to start a shuffled 
 
 For music imported by earlier versions, open **Library → Settings → Refresh Album Details** to pick up supported album artist, disc and track tags. This reads only the app’s existing copies; no reimport is needed.
 
+Open **Library → Settings → Library Storage** to see the logical sizes of recognized library files. Use **Edit** to select multiple songs, then confirm **Remove Selected**. Only the app’s selected copies and saved references are removed; Files originals are unaffected. Unindexed UUID-named files are listed separately and never automatically cleaned.
+
 ## Ubuntu 24.04: build and deploy
 
 The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance device. Use Swift 6.4, xtool 1.26.0 and the matching iOS SDK. The SDK is a build input; the IDE and xcodebuild are not used.
@@ -91,6 +93,8 @@ Before shipping on the target phone:
 - [ ] On both Lock Screen and Control Center, switch between two authorized tracks with different covers, then one without a cover. The artwork should follow immediately or clear while loading; verify pause/resume, seek, next and previous still work.
 - [ ] Lock the display. Test an interruption with and without an end notification, manual recovery, wired disconnect without speaker leakage, Bluetooth and AirPlay changes, and sleep timer expiry while locked.
 - [ ] Check VoiceOver, large Dynamic Type, Reduce Motion, light/dark appearance, native tab minimization, persistent mini player, search and queue presentation, responsiveness, storage failure, peak memory on a large embedded cover and sustained energy on a representative library.
+
+- [ ] In Library Storage, compare audio sizes for an authorized import, select multiple songs including the current song, confirm removal and reopen the app. Verify playlists, history, favorites, queue restoration and original files; check responsiveness on a representative large library and a failed/partial storage removal.
 
 There is no verified gapless, ReplayGain, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
 

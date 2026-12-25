@@ -12,6 +12,7 @@ final class LibraryStore {
     private(set) var isCancellingImport = false
     var isImporting: Bool { importTask != nil }
     private(set) var isRefreshingAlbumTags = false
+    private(set) var isRemovingTracks = false
     var errorMessage: String?
 
     /// Playback checkpoints are stored in the library's container, beside its index.
@@ -129,17 +130,42 @@ final class LibraryStore {
         }
     }
 
+    func storageUsage(for tracks: [Track]) async throws -> LibraryStorageUsage {
+        guard let storage else { throw CatalogError.invalidIndex }
+        return try await storage.usage(for: tracks)
+    }
+
     func removeTrack(_ trackID: UUID) {
-        guard let track = tracks.first(where: { $0.id == trackID }), let storage else { return }
-        do {
-            try commit { try $0.remove(trackID) }
-        } catch {
-            errorMessage = error.localizedDescription
-            return
+        Task { await removeTracks([trackID]) }
+    }
+
+    /// Once catalog removal succeeds, finish best-effort file cleanup even if the screen is dismissed.
+    @discardableResult
+    func removeTracks(_ ids: Set<UUID>) async -> Bool {
+        guard !isRemovingTracks else {
+            errorMessage = "Wait for the current library removal to finish."
+            return false
         }
-        // Commit references before unlinking: a failed write must never break an existing track.
-        do { try storage.discard(track) } catch {
-            errorMessage = "Removed from the library, but its stored copy could not be fully deleted."
+        guard let storage else {
+            errorMessage = "Library storage is unavailable."
+            return false
+        }
+        do {
+            let committed = try storage.commitRemoval(ids, from: catalog)
+            guard !committed.removed.isEmpty else { return true }
+            isRemovingTracks = true
+            defer { isRemovingTracks = false }
+            // Queue reconciliation observes the new catalog; a crash also restores against this catalog.
+            catalog = committed.catalog
+            let failed = await storage.discardRemovedTracks(committed.removed)
+            if failed > 0 {
+                errorMessage =
+                    "Removed from the library, but stored files for \(failed) song(s) could not be fully deleted."
+            }
+            return true
+        } catch {
+            errorMessage = "No songs were removed. \(error.localizedDescription)"
+            return false
         }
     }
 
