@@ -67,11 +67,7 @@ struct SongRow: View {
             .accessibilityLabel("\(track.title), \(subtitle ?? track.artist)")
             .accessibilityValue(current ? "Current song" : "")
             Menu {
-                Button {
-                    playback.enqueue(track)
-                } label: {
-                    Label("Add to Queue", systemImage: "text.append")
-                }
+                QueueActions { [track] }
                 Button {
                     library.toggleFavorite(track.id)
                 } label: {
@@ -148,6 +144,20 @@ struct SongRow: View {
                 }
             }
             .disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+}
+
+struct QueueActions: View {
+    let tracks: () -> [Track]
+    @Environment(PlaybackService.self) private var playback
+
+    var body: some View {
+        Button("Play Next", systemImage: "text.insert") {
+            playback.enqueue(tracks(), at: .next)
+        }
+        Button("Play Last", systemImage: "text.append") {
+            playback.enqueue(tracks(), at: .last)
         }
     }
 }

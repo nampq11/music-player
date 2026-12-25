@@ -5,7 +5,8 @@ An offline iPhone player for audio files you own or have permission to use. Buil
 ## Listen
 
 1. Open **Library → Import music**, choose one or more files in Files and allow any file provider to finish downloading its local copy. After import, that provider and network are not required for playback.
-2. Browse Songs, Albums or Artists, or use the dedicated Search tab to find tracks, albums and artists. Tap a song to play its collection. Open a song’s actions to favorite it, queue it, add it to a playlist or remove the app’s copy. Removing the app’s copy never removes the original in Files.
+2. Browse Songs, Albums or Artists, or use the dedicated Search tab to find tracks, albums and artists. Tap a song to play its collection. Open a song’s actions to favorite it, queue it, add it to a playlist, or remove the app’s copy. Removing the app’s copy never removes the original in Files.
+   Choose **Play Next** or **Play Last** in the song, album or playlist actions menu to queue one or more songs in the displayed collection order. Queueing does not start or interrupt playback. An empty queue selects its first song paused.
 3. Tap the mini player for Now Playing, output routing, shuffle/repeat, sleep timer and the queue sheet. Open the Now Playing options menu for Audio Information. The Library options menu opens Settings, which also provides the timer, queue, audio information and history clearing. The queue reopens paused at the saved position, never playing unexpectedly.
 
 Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M4A) depend on the **actual container and decoder**, not the extension. AIFF and CAF are also admitted when readable. Unplayable and protected assets are rejected. Identical file bytes are treated as duplicates; different encodings of the same song are not. Only extracted cover thumbnails are resized.

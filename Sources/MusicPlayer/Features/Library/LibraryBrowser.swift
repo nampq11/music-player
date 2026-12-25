@@ -266,6 +266,17 @@ struct SongCollection: View {
             }
         }
         .navigationTitle(kind.title)
+        .toolbar {
+            if case .album = kind, !tracks.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        QueueActions { tracks }
+                    } label: {
+                        Label("Album actions", systemImage: "ellipsis")
+                    }
+                }
+            }
+        }
     }
 
     private var tracksInCollection: [Track] {
