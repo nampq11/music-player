@@ -108,7 +108,10 @@ final class SQLiteConnection {
     init(at url: URL, mode: OpenMode = .existing) throws {
         let flags = mode.flags | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
         var connection: OpaquePointer?
-        let status = sqlite3_open_v2(url.path, &connection, flags, nil)
+        let status = url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return SQLITE_CANTOPEN }
+            return sqlite3_open_v2(path, &connection, flags, nil)
+        }
         guard status == SQLITE_OK, let connection else {
             if let connection { sqlite3_close(connection) }
             throw Self.error(status)

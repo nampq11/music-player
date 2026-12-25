@@ -266,3 +266,22 @@ import Testing
     #expect(!columns.contains("credits"))
     #expect(columns.contains("metadata_overrides"))
 }
+
+@Test func canonicalSystemBasePreservesLiteralNoFollowPathAndRejectsLibraryLinks() throws {
+    let canonicalTemp = try LibraryStorage.canonicalSystemDirectory(FileManager.default.temporaryDirectory)
+    let fixture = canonicalTemp.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: fixture) }
+    let real = fixture.appendingPathComponent("System", isDirectory: true)
+    let alias = fixture.appendingPathComponent("SystemAlias", isDirectory: true)
+    try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: real)
+    let resolved = try LibraryStorage.canonicalSystemDirectory(alias)
+    #expect(resolved.path == real.path)
+    let root = resolved.appendingPathComponent("Library", isDirectory: true)
+    let storage = try LibraryStorage(at: root)
+    #expect(try storage.load() == LibraryCatalog())
+    let link = resolved.appendingPathComponent("NotOwned", isDirectory: true)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+    #expect(throws: (any Error).self) { _ = try LibraryStorage(at: link) }
+    #expect(try storage.load() == LibraryCatalog())
+}
