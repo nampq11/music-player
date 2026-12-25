@@ -8,9 +8,8 @@ import re
 import struct
 import subprocess
 
-from build_native_import import IMPORT_SOURCES, player_core_sources
+from build_native_import import IMPORT_SOURCES, ROOT, player_core_sources
 
-ROOT = Path(__file__).resolve().parents[1]
 
 def source_versions() -> dict[str, str]:
     with (ROOT / "Info.plist").open("rb") as stream:

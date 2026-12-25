@@ -12,15 +12,15 @@ struct PlaylistsView: View {
     @State private var creatingFolder = false
     @State private var name = ""
 
-    private var compact: Bool { display.compactRows && !typeSize.isAccessibilitySize }
+    private var compact: Bool { display.usesCompactRows(at: typeSize) }
     private var coverSize: CGFloat { compact ? 36 : 44 }
     private var rowPadding: CGFloat { compact ? 2 : 5 }
 
-    private var folder: PlaylistFolder? { folderID.flatMap { id in library.folders.first { $0.id == id } } }
-
     var body: some View {
+        let folder = folderID.flatMap { id in library.folders.first { $0.id == id } }
+        let folderIsAvailable = folderID == nil || folder != nil
         Group {
-            if folderID == nil || folder != nil {
+            if folderIsAvailable {
                 browser
             } else {
                 ContentUnavailableView("Folder unavailable", systemImage: "folder")
@@ -29,7 +29,7 @@ struct PlaylistsView: View {
         .buttonStyle(.plain)
         .modifier(RootNavigationTitle(title: folder?.name ?? "Playlists"))
         .toolbar {
-            if folderID == nil || folder != nil {
+            if folderIsAvailable {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("New Playlist…", systemImage: "music.note.list") { beginCreating() }
@@ -66,18 +66,10 @@ struct PlaylistsView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if folderID == nil {
-                    Text("Collections")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.bottom, 6)
+                    sectionHeading("Collections")
                     savedCollections.padding(.bottom, 16)
                     if !pinned.isEmpty {
-                        Text("Pinned")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.bottom, 6)
+                        sectionHeading("Pinned")
                         playlistRows(pinned, artwork: artwork)
                         Spacer().frame(height: 16)
                     }
@@ -122,6 +114,14 @@ struct PlaylistsView: View {
             }
             .padding()
         }
+    }
+
+    private func sectionHeading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.bottom, 6)
     }
 
     private var pinnedPlaylists: [Playlist] {
@@ -285,10 +285,7 @@ struct PlaylistDetail: View {
                             MembershipSelectionRow(
                                 title: scopes.results[index].title,
                                 detail: "\(scopes.results[index].artist) · Entry \(index + 1)",
-                                isSelected: selected.contains(entry.id)
-                            ) {
-                                if selected.remove(entry.id) == nil { selected.insert(entry.id) }
-                            }
+                                id: entry.id, selection: $selected)
                         }
                     } else if editableOrder {
                         let move: (IndexSet, Int) -> Void = {
@@ -381,10 +378,7 @@ private struct PlaylistActions: View {
             }
             Button("Delete Playlist…", systemImage: "trash", role: .destructive) { deleting = true }
         } label: {
-            Image(systemName: "ellipsis")
-                .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            RowActionsLabel()
         }
         .accessibilityLabel("Actions for \(playlist.name)")
         .sheet(isPresented: $duplicating) { CombinePlaylistsView(folderID: playlist.folderID, original: playlist) }
@@ -468,7 +462,7 @@ private struct PlaylistMembership: View {
                 VStack(alignment: .leading) {
                     Text(track.title)
                     Text(track.artist)
-                        .font(display.compactRows && !typeSize.isAccessibilitySize ? .caption : .subheadline)
+                        .font(display.usesCompactRows(at: typeSize) ? .caption : .subheadline)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()

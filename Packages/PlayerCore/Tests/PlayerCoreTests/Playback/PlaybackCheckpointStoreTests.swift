@@ -3,6 +3,15 @@ import Testing
 
 @testable import PlayerCore
 
+func makeCheckpointFixture() throws -> (directory: URL, store: PlaybackCheckpointStore, snapshot: URL, progress: URL) {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    let store = PlaybackCheckpointStore(directory: directory)
+    let snapshot = directory.appendingPathComponent("playback.json")
+    let progress = directory.appendingPathComponent("playback-position.json")
+    return (directory, store, snapshot, progress)
+}
+
 @Test func bookmarkRestoresOccurrencesModesAndPositionAgainstTheCurrentLibrary() throws {
     let a = queueTrack("A")
     let b = queueTrack("B")
@@ -48,12 +57,8 @@ import Testing
 }
 
 @Test func repeatedPositionWritesOnlyTouchTheSmallCheckpoint() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    let (directory, store, snapshot, progress) = try makeCheckpointFixture()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let store = PlaybackCheckpointStore(directory: directory)
-    let snapshot = directory.appendingPathComponent("playback.json")
-    let progress = directory.appendingPathComponent("playback-position.json")
     let a = queueTrack("A")
     var queue = PlaybackQueue()
     for _ in 0..<10_000 { queue.enqueue(a) }
@@ -78,10 +83,8 @@ import Testing
 }
 
 @Test func stalePositionCannotOverrideANewSelectionQueueOrRepeatIteration() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    let (directory, store, _, _) = try makeCheckpointFixture()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let store = PlaybackCheckpointStore(directory: directory)
     let a = queueTrack("A")
     let b = queueTrack("B")
     var queue = PlaybackQueue()
@@ -119,12 +122,8 @@ import Testing
 }
 
 @Test func legacySnapshotsAndInvalidProgressFallBackWithoutDamagingTheQueue() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    let (directory, store, snapshot, progress) = try makeCheckpointFixture()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let store = PlaybackCheckpointStore(directory: directory)
-    let snapshot = directory.appendingPathComponent("playback.json")
-    let progress = directory.appendingPathComponent("playback-position.json")
     let a = queueTrack("A")
     var queue = PlaybackQueue()
     queue.enqueue(a)
@@ -147,11 +146,8 @@ import Testing
 }
 
 @Test func damagedSnapshotsStartEmptyAndAreReplacedWhileUnknownVersionsAreRefused() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    let (directory, store, snapshot, _) = try makeCheckpointFixture()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let store = PlaybackCheckpointStore(directory: directory)
-    let snapshot = directory.appendingPathComponent("playback.json")
     let a = queueTrack("A")
     let b = queueTrack("B")
     var queue = PlaybackQueue()
@@ -186,13 +182,9 @@ import Testing
 }
 
 @Test func checkpointsRequireRegularFilesAndBoundOptionalProgress() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let (directory, store, snapshot, progress) = try makeCheckpointFixture()
     let files = FileManager.default
-    try files.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: directory) }
-    let store = PlaybackCheckpointStore(directory: directory)
-    let snapshot = directory.appendingPathComponent("playback.json")
-    let progress = directory.appendingPathComponent("playback-position.json")
     let external = directory.appendingPathComponent("external.json")
     let a = queueTrack("A")
     #expect(try store.restore(using: [a]) == nil)

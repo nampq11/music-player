@@ -141,10 +141,7 @@ struct PlaybackQueueView: View {
                     playback.removeEntries([entry.id])
                 }
             } label: {
-                Image(systemName: "ellipsis")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                RowActionsLabel()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Queue actions for \(entry.track.title)")

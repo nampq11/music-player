@@ -152,6 +152,9 @@ class ScopeTests(unittest.TestCase):
                 git("config", "user.email", "test@example.invalid")
                 Path("code.swift").write_text("original\n")
                 Path("CHANGELOG.md").write_text("original\n")
+                source = Path("Packages/PlayerCore/Sources/PlayerCore/Playback/Queue.swift")
+                source.parent.mkdir(parents=True)
+                source.write_text("struct Queue {}\n")
                 base = commit("base")
                 git("checkout", "-qb", "docs")
                 Path("CHANGELOG.md").write_text("updated\n")
@@ -172,6 +175,15 @@ class ScopeTests(unittest.TestCase):
                 moved = commit("rename code into docs")
                 self.assertEqual(set(changed_paths("push", merged, moved)), {"code.swift", "docs/example.md"})
                 self.assertEqual(classify(changed_paths("push", merged, moved)), (True, True))
+
+                # A portable-only destination must not hide a removed production source in a PR.
+                nested_test = Path("Packages/PlayerCore/Tests/PlayerCoreTests/Playback/QueueTests.swift")
+                nested_test.parent.mkdir(parents=True)
+                source.rename(nested_test)
+                test_move = commit("move production source to nested tests")
+                paths = changed_paths("pull_request", moved, test_move)
+                self.assertEqual(set(paths), {source.as_posix(), nested_test.as_posix()})
+                self.assertEqual(classify(paths), (True, True))
 
                 for event, before, head in [
                     ("workflow_dispatch", base, docs), ("push", "0" * 40, docs),

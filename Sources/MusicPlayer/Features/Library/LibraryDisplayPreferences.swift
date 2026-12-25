@@ -14,6 +14,10 @@ struct LibraryDisplayOptions: Equatable, Sendable {
     var showsDuration = false
     var compactRows = false
     var defaultSection: LibrarySection = .songs
+
+    func usesCompactRows(at size: DynamicTypeSize) -> Bool {
+        compactRows && !size.isAccessibilitySize
+    }
 }
 
 struct LibraryDisplayPreferences: DynamicProperty {

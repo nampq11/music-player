@@ -10,7 +10,7 @@ struct AlbumLabel: View {
     @Environment(\.libraryDisplay) private var display
 
     var body: some View {
-        let compact = !tile && display.compactRows && !typeSize.isAccessibilitySize
+        let compact = !tile && display.usesCompactRows(at: typeSize)
         let coverSize: CGFloat = compact ? 36 : 48
         let layout =
             tile ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
@@ -41,7 +41,7 @@ struct ArtistLabel: View {
     @Environment(\.libraryDisplay) private var display
 
     var body: some View {
-        let compact = display.compactRows && !typeSize.isAccessibilitySize
+        let compact = display.usesCompactRows(at: typeSize)
         let size: CGFloat = compact ? 34 : 42
         HStack(spacing: 10) {
             Image(systemName: "person")

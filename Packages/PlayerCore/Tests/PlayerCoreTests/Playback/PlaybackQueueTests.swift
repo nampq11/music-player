@@ -153,10 +153,8 @@ func enqueueIntoAnEmptyQueueSelectsOnlyTheFirstOccurrence(_ placement: QueuePlac
     #expect(queue.entries == Array(before.prefix(insertion)) + added + Array(before.dropFirst(insertion)) + [last])
     #expect(queue.currentEntryID == original[2].id && queue.isShuffled)
 
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    let (directory, store, _, _) = try makeCheckpointFixture()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let store = PlaybackCheckpointStore(directory: directory)
     _ = try store.saveQueue(queue, position: 17.25)
     let restored = try #require(try store.restore(using: [a, b, c]))
     var resumed = restored.queue

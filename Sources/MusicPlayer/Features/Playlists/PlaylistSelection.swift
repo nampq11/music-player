@@ -24,24 +24,8 @@ struct SelectSongsForPlaylist: View {
                     }
                 }
                 ForEach(scopes.results) { track in
-                    let included = selected.contains(track.id)
-                    Button {
-                        if selected.remove(track.id) == nil { selected.insert(track.id) }
-                    } label: {
-                        HStack {
-                            Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(included ? Color.accentColor : Color.secondary)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: track.title)
-                                Text(verbatim: track.artist).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(included ? .isSelected : [])
+                    MembershipSelectionRow(
+                        title: track.title, detail: track.artist, id: track.id, selection: $selected, textSpacing: 2)
                 }
             }
             .overlay {

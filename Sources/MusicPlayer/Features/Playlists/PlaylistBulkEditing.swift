@@ -4,16 +4,20 @@ import SwiftUI
 struct MembershipSelectionRow: View {
     let title: String
     let detail: String
-    let isSelected: Bool
-    let action: () -> Void
+    let id: UUID
+    @Binding var selection: Set<UUID>
+    var textSpacing: CGFloat?
 
     var body: some View {
-        Button(action: action) {
+        let isSelected = selection.contains(id)
+        Button {
+            if selection.remove(id) == nil { selection.insert(id) }
+        } label: {
             HStack {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: textSpacing) {
                     Text(verbatim: title)
                     Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -202,10 +206,7 @@ struct CombinePlaylistsView: View {
                         ForEach(matches) { list in
                             MembershipSelectionRow(
                                 title: list.name, detail: "\(list.entries.count) entries",
-                                isSelected: selected.contains(list.id)
-                            ) {
-                                if selected.remove(list.id) == nil { selected.insert(list.id) }
-                            }
+                                id: list.id, selection: $selected)
                         }
                     }
                 }

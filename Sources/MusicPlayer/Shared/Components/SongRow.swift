@@ -39,7 +39,7 @@ struct SongRow: View {
 
     private var isFavorite: Bool { library.favoriteIDs.contains(track.id) }
 
-    private var compact: Bool { display.compactRows && !typeSize.isAccessibilitySize }
+    private var compact: Bool { display.usesCompactRows(at: typeSize) }
 
     var body: some View {
         let current = playback.currentTrack?.id == track.id
@@ -129,10 +129,7 @@ struct SongRow: View {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                RowActionsLabel()
             }
             .accessibilityLabel("Actions for \(track.title), \(subtitle ?? track.artist)")
         }

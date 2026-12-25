@@ -15,6 +15,8 @@ struct AppRootView: View {
     @State private var query = ""
     @State private var recentQueries = RecentTrackSearches()
 
+    private var showsAccessory: Bool { playback.currentTrack != nil || library.importReport != nil }
+
     var body: some View {
         tabs
             .fileImporter(
@@ -47,7 +49,7 @@ struct AppRootView: View {
             .environment(library)
             .environment(playback)
             .environment(\.libraryDisplay, displayPreferences.options)
-            .tint(colorScheme == .dark ? AppAccent.dark : AppAccent.light)
+            .tint(AppAccent.color(for: colorScheme))
     }
 
     @ViewBuilder
@@ -73,7 +75,7 @@ struct AppRootView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: playback.currentTrack != nil || library.importReport != nil) {
+        .tabViewBottomAccessory(isEnabled: showsAccessory) {
             NativePlayerAccessory(
                 open: { showingPlayer = true }, showImport: { showingImportReport = true })
         }
@@ -111,7 +113,7 @@ struct AppRootView: View {
     ) -> some View {
         NavigationStack { content() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if library.importReport != nil || playback.currentTrack != nil {
+                if showsAccessory {
                     VStack(spacing: 0) {
                         ImportStatus(open: { showingImportReport = true })
                         if let track = playback.currentTrack {
@@ -130,7 +132,6 @@ struct AppRootView: View {
 private struct NativePlayerAccessory: View {
     let open: () -> Void
     let showImport: () -> Void
-    @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
