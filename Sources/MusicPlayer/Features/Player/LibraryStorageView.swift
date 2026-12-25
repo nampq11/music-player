@@ -9,8 +9,8 @@ struct LibraryStorageView: View {
     @State private var pendingRemoval = Set<UUID>()
     @State private var confirmingRemoval = false
     @State private var refresh = 0
-    @State private var report: (request: ScanRequest, usage: LibraryStorageUsage)?
-    @State private var scanFailed = false
+    // An absent result is still loading; a completed result without usage is a failed scan.
+    @State private var completedScan: (request: ScanRequest, usage: LibraryStorageUsage?)?
 
     private struct ScanRequest: Equatable, Sendable {
         let tracks: [Track]
@@ -20,7 +20,9 @@ struct LibraryStorageView: View {
 
     var body: some View {
         let request = ScanRequest(tracks: library.tracks, cleaning: library.isRemovingTracks, refresh: refresh)
-        let usage = report?.request == request ? report?.usage : nil
+        let completed = completedScan.flatMap { $0.request == request ? $0 : nil }
+        let usage = completed?.usage
+        let scanFailed = completed != nil && usage == nil
         List(selection: $selection) {
             Section {
                 if request.cleaning {
@@ -102,18 +104,17 @@ struct LibraryStorageView: View {
         }
         .task(id: request) {
             // The size scan reads a value snapshot off the main actor and ignores stale results.
-            report = nil
-            scanFailed = false
+            completedScan = nil
             selection.formIntersection(request.tracks.lazy.map(\.id))
             guard !request.cleaning else { return }
             do {
                 let measured = try await library.storageUsage(for: request.tracks)
                 try Task.checkCancellation()
-                report = (request, measured)
+                completedScan = (request, measured)
             } catch is CancellationError {
                 return
             } catch {
-                if !Task.isCancelled { scanFailed = true }
+                if !Task.isCancelled { completedScan = (request, nil) }
             }
         }
     }

@@ -65,12 +65,7 @@ public struct ImportSelection: Sendable {
 
     /// Called while the selected root's security scope is open.
     public mutating func scan(_ selection: URL) {
-        guard !Task.isCancelled, !limitReached else { return }
-        guard visited < limit else {
-            limitReached = true
-            return
-        }
-        visited += 1
+        guard visitSelection() else { return }
         do {
             let kind = try ImportSource.attributes(selection)
             if kind.isDirectory == true && kind.isPackage != true {
@@ -84,13 +79,17 @@ public struct ImportSelection: Sendable {
     }
 
     public mutating func recordUnreadableSelection() {
-        guard !Task.isCancelled, !limitReached else { return }
+        if visitSelection() { failed += 1 }
+    }
+
+    private mutating func visitSelection() -> Bool {
+        guard !Task.isCancelled, !limitReached else { return false }
         guard visited < limit else {
             limitReached = true
-            return
+            return false
         }
         visited += 1
-        failed += 1
+        return true
     }
 
     private mutating func addFile(_ file: ImportSource, kind: URLResourceValues) {
@@ -128,10 +127,9 @@ public struct ImportSelection: Sendable {
             inspected += 1
             do {
                 let kind = try ImportSource.attributes(child)
-                if kind.isPackage == true {
-                    children.skipDescendants()
-                } else if kind.isDirectory != true {
-                    children.skipDescendants()
+                if kind.isDirectory == true && kind.isPackage != true { continue }
+                children.skipDescendants()
+                if kind.isPackage != true {
                     addFile(ImportSource(child, folder: folder), kind: kind)
                 }
             } catch {

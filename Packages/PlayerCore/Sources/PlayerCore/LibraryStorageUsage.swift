@@ -42,20 +42,21 @@ extension LibraryStorage {
             }
             let audio = directory == music
             let cover = directory == artwork
+            let indexedNames = cover ? artworkNames : lyricsNames
+            let requiredExtension: String? = audio ? nil : (cover ? "jpg" : "lrc")
             let files = try FileManager.default.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: Array(keys))
             for file in files {
                 try Task.checkCancellation()
                 let name = file.lastPathComponent
-                let indexed = audio ? audioIDs[name] != nil : (cover ? artworkNames : lyricsNames).contains(name)
-                guard indexed || Self.hasUUIDFileName(name, extension: audio ? nil : (cover ? "jpg" : "lrc")) else {
-                    continue
-                }
-                guard let bytes = Self.regularSize(file, keys: keys) else {
+                let trackID = audio ? audioIDs[name] : nil
+                let indexed = audio ? trackID != nil : indexedNames.contains(name)
+                guard indexed || Self.hasUUIDFileName(name, extension: requiredExtension) else { continue }
+                guard let values = try? file.resourceValues(forKeys: keys), let bytes = Self.regularSize(values) else {
                     result.unavailableEntries += 1
                     continue
                 }
-                if let id = audioIDs[name], audio {
+                if let id = trackID {
                     result.audioBytesByTrack[id] = bytes
                     try result.add(bytes, to: \.audioBytes)
                 } else if indexed {
@@ -85,11 +86,6 @@ extension LibraryStorage {
         guard parts.count == 2, UUID(uuidString: String(parts[0])) != nil else { return false }
         let suffix = parts[1]
         return ext.map { suffix == $0 } ?? (!suffix.isEmpty && suffix.utf8.isLowercaseAlphanumeric)
-    }
-
-    private static func regularSize(_ file: URL, keys: Set<URLResourceKey>) -> Int64? {
-        guard let values = try? file.resourceValues(forKeys: keys) else { return nil }
-        return regularSize(values)
     }
 
     private static func regularSize(_ values: URLResourceValues) -> Int64? {

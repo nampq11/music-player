@@ -4,6 +4,11 @@ public struct Playlist: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public fileprivate(set) var name: String
     public fileprivate(set) var trackIDs: [UUID]
+
+    func hasValidMembership(in ids: Set<UUID>) -> Bool {
+        let members = Set(trackIDs)
+        return members.count == trackIDs.count && members.isSubset(of: ids)
+    }
 }
 
 public struct PlayEvent: Identifiable, Codable, Equatable, Sendable {
@@ -65,8 +70,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             favoriteIDs.isSubset(of: ids),
             Set(playlists.map(\.id)).count == playlists.count,
             playlists.allSatisfy({ playlist in
-                Self.isValidName(playlist.name) && Set(playlist.trackIDs).count == playlist.trackIDs.count
-                    && Set(playlist.trackIDs).isSubset(of: ids)
+                Self.isValidName(playlist.name) && playlist.hasValidMembership(in: ids)
             }),
             Set(playlists.map { Self.nameKey($0.name) }).count == playlists.count,
             history.count <= Self.historyLimit, Set(history.map(\.id)).count == history.count,

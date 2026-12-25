@@ -81,18 +81,19 @@ public struct LibraryBackup: Sendable {
     private init(_ manifest: Manifest) throws {
         try Self.checkMinimumBudget(manifest)
         let ids = Set(manifest.songs.map(\.id))
+        let favorites = Set(manifest.favorites)
         guard
             ids.count == manifest.songs.count,
             manifest.songs.allSatisfy({ song in
                 song.byteCount > 0 && song.sha256.isSHA256Hex
                     && [song.title, song.artist, song.album].allSatisfy { $0.utf8.count <= 16 * 1024 }
             }),
-            Set(manifest.favorites).count == manifest.favorites.count, Set(manifest.favorites).isSubset(of: ids),
+            favorites.count == manifest.favorites.count, favorites.isSubset(of: ids),
             Set(manifest.playlists.map(\.id)).count == manifest.playlists.count,
             Set(manifest.playlists.map { LibraryCatalog.nameKey($0.name) }).count == manifest.playlists.count,
             manifest.playlists.allSatisfy({ list in
                 list.name.utf8.count <= 4096 && LibraryCatalog.isValidName(list.name)
-                    && Set(list.trackIDs).count == list.trackIDs.count && Set(list.trackIDs).isSubset(of: ids)
+                    && list.hasValidMembership(in: ids)
             })
         else { throw BackupError.invalid }
         // Distinct legacy IDs can refer to identical audio. Their digest must still describe one byte count.
@@ -195,7 +196,6 @@ public struct LibraryBackup: Sendable {
             byDigest[actual.sha256, default: []].append(track.id)
         }
         var mapping: [UUID: UUID] = [:]
-        var claimed = Set<UUID>()
         // Reserve every verified same-ID match before considering content-only matches. A later backup
         // record with that digest must not accidentally claim the same local occurrence.
         for song in manifest.songs where localIDs.contains(song.id) {
@@ -203,12 +203,14 @@ public struct LibraryBackup: Sendable {
             guard let actual = verified[song.id] else { continue }
             guard actual == (song.sha256, song.byteCount) else { throw BackupError.conflictingIdentity }
             mapping[song.id] = song.id
-            claimed.insert(song.id)
         }
+        // Each candidate belongs to exactly one verified digest group, so only same-ID matches
+        // need to be excluded before matching the disjoint remaining groups.
+        let reserved = Set(mapping.values)
         let reimports = Dictionary(grouping: manifest.songs.filter { !localIDs.contains($0.id) }, by: \.sha256)
         for (digest, songs) in reimports {
             try Task.checkCancellation()
-            let candidates = (byDigest[digest] ?? []).filter { !claimed.contains($0) }
+            let candidates = (byDigest[digest] ?? []).filter { !reserved.contains($0) }
             guard !candidates.isEmpty else { continue }
             // Duplicate legacy originals can only be restored through an unambiguous one-to-one match.
             // On a fresh installation duplicate detection may make it impossible to recreate old duplicates.
@@ -216,7 +218,6 @@ public struct LibraryBackup: Sendable {
             else { throw BackupError.conflictingIdentity }
             if verified[localID]?.byteCount == song.byteCount {
                 mapping[song.id] = localID
-                claimed.insert(localID)
             }
         }
         let missing = manifest.songs.filter { mapping[$0.id] == nil }

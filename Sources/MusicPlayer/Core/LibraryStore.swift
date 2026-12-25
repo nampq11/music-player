@@ -62,7 +62,16 @@ final class LibraryStore {
             return
         }
         importReport = ImportReport()
-        importTask = Task { await performImport(urls, storage: storage) }
+        importTask = Task {
+            defer {
+                importTask = nil
+                isCancellingImport = false
+            }
+            await AudioImport.runBatch(
+                urls, storage: storage,
+                accept: { track in try await commitImportedTrack(track, storage: storage) },
+                update: { importReport = $0 })
+        }
     }
 
     func cancelImport() {
@@ -73,17 +82,6 @@ final class LibraryStore {
 
     func dismissImportReport() {
         if !isImporting { importReport = nil }
-    }
-
-    private func performImport(_ urls: [URL], storage: LibraryStorage) async {
-        defer {
-            importTask = nil
-            isCancellingImport = false
-        }
-        await AudioImport.runBatch(
-            urls, storage: storage,
-            accept: { track in try await commitImportedTrack(track, storage: storage) },
-            update: { importReport = $0 })
     }
 
     private func commitImportedTrack(_ candidate: Track, storage: LibraryStorage) async throws {
