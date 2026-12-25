@@ -9,10 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_CORE = ROOT / "Sources/MusicPlayer/Core"
 # Only these adapters also build on macOS. The app entry point and UI target iOS.
 IMPORT_SOURCES = (
-    APP_CORE / "LocalLyrics.swift",
-    APP_CORE / "AudioImport.swift",
-    APP_CORE / "NowPlayingArtwork.swift",
-    APP_CORE / "BackupFiles.swift",
+    APP_CORE / "Library/LocalLyrics.swift",
+    APP_CORE / "Import/AudioImport.swift",
+    APP_CORE / "Playback/NowPlayingArtwork.swift",
+    APP_CORE / "Library/BackupFiles.swift",
     ROOT / "scripts/check_native_import.swift",
 )
 

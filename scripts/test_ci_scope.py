@@ -25,7 +25,7 @@ class ScopeTests(unittest.TestCase):
             ("Resources/AppIcon.svg",): (False, False),
             # Only verification tooling / tests.
             (".swiftlint.yml", ".swift-format"): (True, False),
-            ("Packages/PlayerCore/Tests/PlayerCoreTests/PlaybackQueueTests.swift",): (True, False),
+            ("Packages/PlayerCore/Tests/PlayerCoreTests/Playback/PlaybackQueueTests.swift",): (True, False),
             ("docs/DESIGN.md", ".swift-format"): (True, False),
             # Only iOS packaging.
             ("Info.plist",): (False, True),
@@ -35,7 +35,7 @@ class ScopeTests(unittest.TestCase):
             # The union of affected jobs; full verification for unknown paths.
             ("Info.plist", ".swiftlint.yml"): (True, True),
             ("Sources/MusicPlayer/Features/Player/NowPlayingView.swift",): (True, True),
-            ("Packages/PlayerCore/Sources/PlayerCore/Track.swift",): (True, True),
+            ("Packages/PlayerCore/Sources/PlayerCore/Models/Track.swift",): (True, True),
             ("Package.swift",): (True, True),
             ("Packages/PlayerCore/Package.swift",): (True, True),
             ("Package.resolved",): (True, True),
@@ -44,7 +44,7 @@ class ScopeTests(unittest.TestCase):
             ("scripts/build_native_import.py",): (True, True),
             ("scripts/check_native_import.swift",): (True, True),
             ("scripts/check_source.py",): (True, True),
-            ("README.md", "Sources/MusicPlayer/Core/PlaybackService.swift"): (True, True),
+            ("README.md", "Sources/MusicPlayer/Core/Playback/PlaybackService.swift"): (True, True),
             ("Sources/MusicPlayer/example.md",): (True, True),
             ("docs/example.swift",): (True, True),
             ("Resources/new-resource.png",): (True, True),
