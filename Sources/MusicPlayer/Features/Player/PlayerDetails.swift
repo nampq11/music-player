@@ -250,6 +250,7 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Songs", value: String(library.tracks.count))
                 LabeledContent("Playlists", value: String(library.playlists.count))
+                NavigationLink("Library Storage") { LibraryStorageView() }
                 if library.isRefreshingAlbumTags {
                     ProgressView("Refreshing album details…")
                 } else if library.tracks.contains(where: { $0.albumTags == nil }) {
@@ -261,6 +262,9 @@ struct SettingsView: View {
                 Text(
                     "Music is copied from Files without re-encoding. The player does not require an account or a streaming service."
                 )
+            }
+            Section {
+                NavigationLink("Library Backup") { LibraryBackupView() }
             }
             Section("Listening history") {
                 Button("Clear Playback History…", role: .destructive) { confirmingClear = true }

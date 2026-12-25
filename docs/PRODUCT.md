@@ -8,6 +8,7 @@ A standalone local music player for people who own or are authorized to use thei
 
 - Import from Files without moving, rewriting or transcoding the source. Extract available tags, embedded artwork and factual audio properties. Skip byte-identical duplicates; do not infer duplicates from artist or title. Codec support depends on the file, operating system and decoder.
 - Keep compilation tracks together when an album artist is tagged. Play albums in disc/track order and let older libraries refresh these details without reimporting music.
+- Import multiple files or a selected folder from Files when the provider permits folder selection. Discover nested visible audio files, show progress with cancellation, and report imported, duplicate, unsupported, failed and cancelled items. Previously committed tracks remain available if the batch stops.
 - Browse by song, album or artist; search the local collection and select a sort order. A confirmed removal affects only the app’s copy, including saved references.
 - Play, pause, seek, skip, reorder and remove queue occurrences independently, including multiple occurrences of one song. Shuffle is reversible and ends when the queue is empty; manually reordering a shuffled queue adopts the displayed sequence. Repeat One repeats at end-of-item, not on an explicit Next.
 - Queue a song, album or playlist with Play Next or Play Last in collection order, without interrupting playback. Adding to an empty queue selects its first song paused.
@@ -15,6 +16,8 @@ A standalone local music player for people who own or are authorized to use thei
 - Show offline lyrics already embedded in an authorized track or associated from a selected local .lrc file. Highlight supplied timing only; never fetch, infer or generate missing lyric text.
 - Start any nonempty collection with Play All or Shuffle All. Play All starts at the first displayed song; Shuffle All randomizes every occurrence and can be undone without changing the collection. Both retain the repeat setting.
 - Maintain editable local playlists, favorites, recent songs (distinct) and history (repeated playback starts). Keep the newest 500 events. Clearing history also clears recents without changing playlists or audio.
+- Back up local library organization through Files without an account. Recovery requires authorized original audio and an explicit preview and confirmation; it never recreates music from names or alters audio.
+- Show local library storage usage and support confirmed multi-song removal. The app never cleans unindexed files automatically or deletes source files in Files.
 - Present factual container/codec properties and the negotiated audio-session rate. Optional ReplayGain attenuation is disabled by default; when enabled, reduce playback volume from supported track or album metadata without boosting quieter songs or changing stored audio. Do not promise full normalization, gapless transitions, EQ, bit-perfect output or improved sound without verification.
 
 ## Acceptance

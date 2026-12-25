@@ -290,3 +290,460 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     #expect(restored.queue.currentEntryID == queue.currentEntryID && restored.queue.current?.albumTags == tags)
     #expect(restored.position == 3 && !restored.requiresSnapshot)
 }
+
+@Test func folderDiscoveryKeepsOnlySupportedRegularFilesAndNeverFollowsLinks() throws {
+    let files = FileManager.default
+    let temporary = files.temporaryDirectory.standardizedFileURL.appendingPathComponent(
+        UUID().uuidString, isDirectory: true)
+    let root = temporary.appendingPathComponent("Selected", isDirectory: true)
+    let nested = root.appendingPathComponent("Album", isDirectory: true)
+    let other = temporary.appendingPathComponent("Outside", isDirectory: true)
+    try files.createDirectory(at: nested, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: temporary) }
+    try files.createDirectory(at: other, withIntermediateDirectories: true)
+    let song = root.appendingPathComponent("First.wav")
+    let second = nested.appendingPathComponent("Second.FLAC")
+    let outside = other.appendingPathComponent("Private.wav")
+    let hidden = root.appendingPathComponent(".Hidden", isDirectory: true)
+    try files.createDirectory(at: hidden, withIntermediateDirectories: false)
+    for file in [
+        song, second, outside, root.appendingPathComponent("Readme.txt"),
+        root.appendingPathComponent(".Hidden.wav"), hidden.appendingPathComponent("Skipped.wav"),
+    ] {
+        try Data([0, 0]).write(to: file)
+    }
+    try files.createSymbolicLink(at: root.appendingPathComponent("Link.wav"), withDestinationURL: outside)
+    try files.createSymbolicLink(at: root.appendingPathComponent("Link"), withDestinationURL: other)
+
+    var selection = ImportSelection()
+    selection.scan(root)
+    selection.scan(song)
+    #expect(selection.total == 6)
+    #expect(selection.unsupported == 1 && selection.failed == 2)
+    #expect(selection.files.count == 3)
+    #expect(Set(selection.files.map(\.url.lastPathComponent)) == ["First.wav", "Second.FLAC"])
+    for file in selection.files { try file.validateFile(at: file.url) }
+
+    let selected = try #require(selection.files.first { $0.url.lastPathComponent == "Second.FLAC" })
+    #expect(throws: CatalogError.invalidIndex) { try selected.validateFile(at: outside) }
+    let viaLink = URL(fileURLWithPath: root.path + "/Link/../Outside/Private.wav")
+    #expect(throws: CatalogError.invalidIndex) { try selected.validateFile(at: viaLink) }
+    try files.removeItem(at: nested)
+    try files.createSymbolicLink(at: nested, withDestinationURL: other)
+    // The same path could now name a regular file outside the selected folder.
+    #expect(throws: CatalogError.invalidIndex) {
+        try selected.validateFile(at: nested.appendingPathComponent("Private.wav"))
+    }
+    #expect(try Data(contentsOf: outside) == Data([0, 0]))
+
+    var invalid = ImportSelection()
+    invalid.scan(root.appendingPathComponent("Link"))
+    invalid.scan(root.appendingPathComponent("Missing"))
+    #expect(invalid.failed == 2 && invalid.files.isEmpty)
+}
+
+@Test func folderScanReportsItsBoundInsteadOfClaimingTheWholeTreeWasRead() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.standardizedFileURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: root) }
+    for index in 1...4 {
+        try Data([0]).write(to: root.appendingPathComponent("Sample-\(index).wav"))
+    }
+    var selection = ImportSelection(limit: 3)
+    selection.scan(root)
+    #expect(selection.limitReached && selection.files.count == 2 && selection.total == 2)
+    selection.scan(root.appendingPathComponent("Sample-4.wav"))
+    #expect(selection.files.count == 2)
+    var empty = ImportSelection()
+    empty.scan(root.appendingPathComponent("Missing"))
+    #expect(empty.failed == 1)
+}
+
+@Test func storageUsageCountsRecognizedFileBytesNotCatalogEstimates() async throws {
+    let manager = FileManager.default
+    let tmp = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? manager.removeItem(at: tmp) }
+    let store = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let one = fixture("Stored")
+    let missing = fixture("Missing")
+    var catalog = LibraryCatalog()
+    try catalog.insert(one)
+    try catalog.insert(missing)
+    try store.save(catalog)
+    let catalogSize = try Data(contentsOf: store.index).count
+    let copy = try #require(store.audioURL(for: one))
+    try Data(repeating: 0, count: 17).write(to: copy)
+    try Data(repeating: 0, count: 3).write(to: store.artworkURL(for: one.id))
+    let unindexed = store.music.appendingPathComponent("\(UUID()).wav")
+    try Data(repeating: 0, count: 9).write(to: unindexed)
+    try Data(repeating: 0, count: 99).write(to: store.music.appendingPathComponent("unknown.wav"))
+    let source = tmp.appendingPathComponent("Original.wav")
+    try Data(repeating: 0, count: 7).write(to: source)
+    try manager.createSymbolicLink(at: store.artworkURL(for: missing.id), withDestinationURL: source)
+    let staging = store.music.appendingPathComponent("\(UUID()).wav", isDirectory: true)
+    try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+    try Data(repeating: 0, count: 33).write(to: staging.appendingPathComponent("audio.wav"))
+    let checkpoint = store.root.appendingPathComponent("playback.json")
+    try Data(repeating: 0, count: 11).write(to: checkpoint)
+    let usage = try await store.usage(for: catalog.tracks)
+    #expect(usage.audioBytes == 17 && usage.audioBytesByTrack == [one.id: 17])
+    #expect(usage.artworkBytes == 3 && usage.unindexedBytes == 9 && usage.lyricsBytes == 0)
+    #expect(usage.catalogBytes == Int64(catalogSize + 11) && usage.totalBytes == Int64(catalogSize + 40))
+    #expect(usage.unavailableEntries == 2)
+    #expect(!manager.fileExists(atPath: store.root.appendingPathComponent("Lyrics").path))
+    let lyrics = store.root.appendingPathComponent("Lyrics", isDirectory: true)
+    try manager.createDirectory(at: lyrics, withIntermediateDirectories: false)
+    try Data(repeating: 0, count: 5).write(to: lyrics.appendingPathComponent("\(one.id).lrc"))
+    try Data(repeating: 0, count: 2).write(to: lyrics.appendingPathComponent("\(UUID()).lrc"))
+    let withLyrics = try await store.usage(for: catalog.tracks)
+    #expect(withLyrics.lyricsBytes == 5 && withLyrics.unindexedBytes == 11)
+    #expect(withLyrics.totalBytes == usage.totalBytes + 7)
+    #expect(try Data(contentsOf: source).count == 7 && manager.fileExists(atPath: unindexed.path))
+}
+
+@Test func bulkRemovalCommitsBeforePartialCleanupAndRestoresOnlySurvivingOccurrences() async throws {
+    let manager = FileManager.default
+    let tmp = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? manager.removeItem(at: tmp) }
+    let store = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let songs = [fixture("First"), fixture("Keep"), fixture("Second")]
+    let removed = [songs[0], songs[2]]
+    let source = tmp.appendingPathComponent("Original.wav")
+    let original = Data([0, 0, 0, 0])
+    try original.write(to: source)
+    var catalog = LibraryCatalog()
+    try catalog.createPlaylist(named: "Saved")
+    for track in songs {
+        try catalog.insert(track)
+        try catalog.toggleFavorite(track.id)
+        try catalog.addTrack(track.id, to: catalog.playlists[0].id)
+        catalog.recordPlay(track.id)
+        try original.write(to: store.artworkURL(for: track.id))
+        let audio = try #require(store.audioURL(for: track))
+        if track == removed[0] {
+            try manager.createSymbolicLink(at: audio, withDestinationURL: source)
+        } else {
+            try original.write(to: audio)
+        }
+    }
+    try store.save(catalog)
+    var queue = PlaybackQueue()
+    queue.replace(with: [songs[0], songs[0], songs[1], songs[2]], startingAt: songs[0].id)
+    let bookmark = PlaybackBookmark(queue: queue, position: 2)
+    let ids = Set(removed.map(\.id)).union([UUID()])  // A stale selection must not touch anything unrelated.
+    let committed = try store.commitRemoval(ids, from: catalog)
+    #expect(committed.removed == removed)
+    #expect(committed.catalog == (try store.load()))
+    let keep = songs[1]
+    #expect(committed.catalog.tracks == [keep])
+    #expect(committed.catalog.playlists[0].trackIDs == [keep.id])
+    #expect(committed.catalog.favoriteIDs == [keep.id] && committed.catalog.history.map(\.trackID) == [keep.id])
+    // Simulate termination after catalog commit and before cleanup.
+    #expect(manager.fileExists(atPath: store.artworkURL(for: removed[0].id).path))
+    let restored = try bookmark.restore(using: store.load().tracks)
+    #expect(restored.queue.tracks == [keep] && restored.position == 0 && restored.requiresSnapshot)
+    #expect(await store.discardRemovedTracks(committed.removed) == 1)
+    #expect(try Data(contentsOf: source) == original)
+    #expect(manager.fileExists(atPath: try #require(store.audioURL(for: removed[0])).path))
+    #expect(!manager.fileExists(atPath: store.artworkURL(for: removed[0].id).path))
+    #expect(!manager.fileExists(atPath: try #require(store.audioURL(for: removed[1])).path))
+    #expect(!manager.fileExists(atPath: store.artworkURL(for: removed[1].id).path))
+    #expect(try Data(contentsOf: #require(store.audioURL(for: keep))) == original)
+    #expect(try store.load() == committed.catalog)
+}
+
+@Test func blockedCatalogCommitDoesNotStartRemovalAndReplacedDirectoriesAreRefused() async throws {
+    let manager = FileManager.default
+    let tmp = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? manager.removeItem(at: tmp) }
+    let store = try LibraryStorage(at: tmp.appendingPathComponent("Library"))
+    let outside = tmp.appendingPathComponent("Originals", isDirectory: true)
+    try manager.createDirectory(at: outside, withIntermediateDirectories: false)
+    let song = fixture()
+    let audio = try #require(store.audioURL(for: song))
+    let bytes = Data([0, 0, 0, 0])
+    try bytes.write(to: audio)
+    try bytes.write(to: store.artworkURL(for: song.id))
+    var catalog = LibraryCatalog()
+    try catalog.insert(song)
+    let catalogBackup = outside.appendingPathComponent("library.json")
+    let saved = try JSONEncoder().encode(catalog)
+    try saved.write(to: catalogBackup)
+    try manager.createSymbolicLink(at: store.index, withDestinationURL: catalogBackup)
+    #expect(throws: CatalogError.invalidIndex) { try store.commitRemoval([song.id], from: catalog) }
+    #expect(try Data(contentsOf: catalogBackup) == saved && Data(contentsOf: audio) == bytes)
+    #expect(try Data(contentsOf: store.artworkURL(for: song.id)) == bytes)
+    try manager.removeItem(at: store.index)
+    let missingTarget = outside.appendingPathComponent("Missing.json")
+    try manager.createSymbolicLink(at: store.index, withDestinationURL: missingTarget)
+    #expect(throws: CatalogError.invalidIndex) { try store.commitRemoval([song.id], from: catalog) }
+    #expect(!manager.fileExists(atPath: missingTarget.path))
+    #expect(try manager.destinationOfSymbolicLink(atPath: store.index.path) == missingTarget.path)
+    try manager.removeItem(at: store.index)
+    try manager.createDirectory(at: store.index, withIntermediateDirectories: false)
+    #expect(throws: (any Error).self) { try store.commitRemoval([song.id], from: catalog) }
+    #expect(try Data(contentsOf: audio) == bytes)
+    try manager.removeItem(at: store.index)
+    try store.save(catalog)
+    // A replaced parent directory must never redirect cleanup to originals.
+    let external = outside.appendingPathComponent(song.fileName)
+    try bytes.write(to: external)
+    try manager.removeItem(at: store.music)
+    try manager.createSymbolicLink(at: store.music, withDestinationURL: outside)
+    await #expect(throws: CatalogError.invalidIndex) { try await store.usage(for: catalog.tracks) }
+    let committed = try store.commitRemoval([song.id], from: catalog)
+    #expect(await store.discardRemovedTracks(committed.removed) == 1)
+    #expect(try Data(contentsOf: external) == bytes)
+    #expect(!manager.fileExists(atPath: store.artworkURL(for: song.id).path))
+    #expect(try store.load().tracks.isEmpty)
+}
+
+// Portable checks use a stand-in checksum. The Apple-native smoke exercises CryptoKit SHA-256 and real file reads.
+private let backupChecksum = String(repeating: "c", count: 64)
+
+private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
+    track.contentHash.map { ($0, track.byteCount) }
+}
+
+@Test func backupRoundTripRemapsReimportsAndCommitsOnlyTheConfirmedOrganization() throws {
+    let a = fixture("First", hash: String(repeating: "a", count: 64))
+    let b = fixture("Second", hash: String(repeating: "b", count: 64))
+    var source = LibraryCatalog()
+    for song in [a, b] { try source.insert(song) }
+    try source.createPlaylist(named: "Two")
+    try source.createPlaylist(named: "Empty")
+    let list = source.playlists[0].id
+    for id in [b.id, a.id] { try source.addTrack(id, to: list) }
+    try source.toggleFavorite(a.id)
+    let backup = try LibraryBackup(catalog: source, songOrder: .album, fingerprint: recordedDigest)
+    let data = try backup.encoded { _ in backupChecksum }
+    let decoded = try LibraryBackup(reading: data) { _ in backupChecksum }
+    let newA = fixture("Different title after reimport", hash: a.contentHash)
+    let newB = fixture("Reimported second", hash: b.contentHash)
+    let other = fixture("Only on this device", hash: String(repeating: "d", count: 64))
+    var current = LibraryCatalog()
+    for song in [newB, other, newA] { try current.insert(song) }
+    current.recordPlay(other.id)
+    try current.toggleFavorite(other.id)
+    try current.createPlaylist(named: "Device playlist")
+
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStorage(at: root)
+    try store.save(current)
+    let original = try Data(contentsOf: store.index)
+    let preview = try decoded.preview(in: current, fingerprint: recordedDigest)
+    #expect(preview.missing.isEmpty && preview.songCount == 2 && preview.favoriteCount == 1)
+    #expect(preview.playlistCount == 2 && preview.songOrder == .album)
+    #expect(try Data(contentsOf: store.index) == original)  // A canceled preview did not touch storage.
+    var changed = current
+    try changed.toggleFavorite(newB.id)
+    #expect(throws: BackupError.stale) { try preview.restore(replacing: changed, in: store) }
+    #expect(try Data(contentsOf: store.index) == original)
+    let restored = try preview.restore(replacing: current, in: store)
+    #expect(restored.tracks == current.tracks && restored.history == current.history)
+    #expect(restored.playlists.map(\.id) == source.playlists.map(\.id))
+    #expect(restored.playlists.map(\.name) == ["Two", "Empty"])
+    #expect(restored.playlists.map(\.trackIDs) == [[newB.id, newA.id], []])
+    #expect(restored.favoriteIDs == [newA.id] && restored.songOrder == .album)
+    #expect(try store.load() == restored)
+}
+
+@Test func backupValidatesChecksumsIdentitiesNamesReferencesFieldsAndSize() throws {
+    let song = fixture(hash: String(repeating: "a", count: 64))
+    let id = song.id.uuidString
+    let item: [String: Any] = [
+        "id": id, "title": "Title", "artist": "AC/DC", "album": "A/B",
+        "sha256": String(repeating: "a", count: 64), "byteCount": 4,
+    ]
+    let list: [String: Any] = ["id": UUID().uuidString, "name": "My list", "trackIDs": [id]]
+    let valid: [String: Any] = ["songs": [item], "playlists": [list], "favorites": [id], "songOrder": "Title"]
+    func reading(_ overrides: [String: Any] = [:], digest: String = backupChecksum) throws -> LibraryBackup {
+        let manifest = try JSONSerialization.data(withJSONObject: valid.merging(overrides) { _, new in new })
+        let object: [String: Any] = ["version": 1, "sha256": digest, "manifest": manifest.base64EncodedString()]
+        return try LibraryBackup(reading: JSONSerialization.data(withJSONObject: object)) { _ in backupChecksum }
+    }
+    _ = try reading()  // Slashes in titles and artists are ordinary text, not paths.
+    #expect(throws: BackupError.checksum) { try reading(digest: String(repeating: "b", count: 64)) }
+    #expect(throws: BackupError.checksum) { try reading(digest: "bad-digest") }
+    for version in [0, 2] {
+        let unknown = try JSONEncoder().encode(["version": version])
+        #expect(throws: BackupError.version) { try LibraryBackup(reading: unknown) { _ in backupChecksum } }
+    }
+    for fields: [String: Any] in [
+        ["path": "../Music/test.wav"], ["songOrder": "Anything"], ["songs": [item, item]], ["playlists": [list, list]],
+        ["favorites": [id, id]], ["favorites": [UUID().uuidString]],
+        ["playlists": [list.merging(["name": " "]) { _, v in v }]],
+        ["songs": [item.merging(["fileName": "../unused.wav"]) { _, v in v }]],
+        ["songs": [item, item.merging(["id": UUID().uuidString, "byteCount": 8]) { _, v in v }]],
+        ["songs": [item.merging(["sha256": "invalid"]) { _, v in v }]],
+        ["songs": [item.merging(["byteCount": -1]) { _, v in v }]],
+        ["playlists": [list.merging(["trackIDs": [id, id]]) { _, v in v }]],
+        ["playlists": [list.merging(["trackIDs": [UUID().uuidString]]) { _, v in v }]],
+        ["playlists": [list, list.merging(["id": UUID().uuidString, "name": "MY LIST"]) { _, v in v }]],
+        ["playlists": [list.merging(["path": "../unused.json"]) { _, v in v }]],
+    ] {
+        #expect(throws: BackupError.invalid) { try reading(fields) }
+    }
+    #expect(throws: BackupError.invalid) { try LibraryBackup(reading: Data([0, 1])) { _ in backupChecksum } }
+    #expect(throws: BackupError.tooLarge) {
+        try LibraryBackup(reading: Data(repeating: 0, count: LibraryBackup.maxFileBytes + 1)) { _ in backupChecksum }
+    }
+    #expect(throws: BackupError.tooLarge) { try reading(["favorites": Array(repeating: id, count: 50_001)]) }
+}
+
+@Test func missingAmbiguousAndMismatchedOriginalsNeverOverwriteTheLibrary() throws {
+    var source = LibraryCatalog()
+    let legacy = fixture("Old import")
+    try source.insert(legacy)
+    let digest = String(repeating: "1", count: 64)
+    #expect(throws: BackupError.unreadableOriginal) {
+        try LibraryBackup(catalog: source, songOrder: .title) { _ in nil }
+    }
+    let backup = try LibraryBackup(catalog: source, songOrder: .title) { _ in (digest, legacy.byteCount) }
+    var local = LibraryCatalog()
+    let wrongBytes = fixture("Old import", hash: String(repeating: "2", count: 64))
+    try local.insert(wrongBytes)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = try LibraryStorage(at: root)
+    try storage.save(local)
+    let originalIndex = try Data(contentsOf: storage.index)
+    let preview = try backup.preview(in: local, fingerprint: recordedDigest)
+    #expect(preview.missing.map(\.id) == [legacy.id])
+    #expect(throws: BackupError.missingOriginals) { try preview.restore(replacing: local, in: storage) }
+    #expect(try Data(contentsOf: storage.index) == originalIndex)
+    for fingerprint: LibraryBackup.Fingerprint in [(String(repeating: "2", count: 64), 4), (digest, 3)] {
+        #expect(throws: BackupError.conflictingIdentity) {
+            try backup.preview(in: source) { _ in fingerprint }
+        }
+    }
+    #expect(try backup.preview(in: source) { _ in nil }.missing.map(\.id) == [legacy.id])
+    var duplicates = LibraryCatalog()
+    try duplicates.insert(fixture("Spelling one"))
+    try duplicates.insert(fixture("Spelling two"))
+    #expect(throws: BackupError.conflictingIdentity) {
+        try backup.preview(in: duplicates) { _ in (digest, 4) }
+    }
+    #expect(try Data(contentsOf: storage.index) == originalIndex)
+}
+
+@Test func failedBackupCommitPreservesThePreviousIndexAndHealthyMemory() throws {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let storage = try LibraryStorage(at: temp.appendingPathComponent("Active"))
+    var current = LibraryCatalog()
+    try current.createPlaylist(named: "Keep")
+    let original = current
+    try storage.save(current)
+    let before = try Data(contentsOf: storage.index)
+    let empty = try LibraryBackup(catalog: LibraryCatalog(), songOrder: .artist, fingerprint: recordedDigest)
+    let preview = try empty.preview(in: current, fingerprint: recordedDigest)
+    // Make the destination unavailable without relying on Unix permission bits or modifying the healthy index.
+    let held = temp.appendingPathComponent("Unavailable")
+    try FileManager.default.moveItem(at: storage.root, to: held)
+    try Data([0]).write(to: storage.root)
+    #expect(throws: (any Error).self) { current = try preview.restore(replacing: current, in: storage) }
+    #expect(current == original)
+    #expect(try Data(contentsOf: held.appendingPathComponent("library.json")) == before)
+}
+
+@Test func legacyByteMatchesKeepAllSurvivingIdentitiesAfterConcurrentRemoval() async throws {
+    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    let storage = try LibraryStorage(at: temporary)
+    let first = fixture("Legacy first")
+    let second = fixture("Legacy second")
+    let different = fixture("Different content")
+    let modern = fixture("Has hash", hash: String(repeating: "a", count: 64))
+    let candidate = fixture("New import", hash: String(repeating: "b", count: 64))
+    let original = Data([0, 0, 0, 0])
+    var catalog = LibraryCatalog()
+    for track in [first, second, different, modern, candidate] {
+        let file = try #require(storage.audioURL(for: track))
+        try (track == different ? Data([1, 0, 0, 0]) : original).write(to: file)
+        if track != candidate { try catalog.insert(track) }
+    }
+    let matches = try await storage.matchingLegacyTracks(for: candidate, among: catalog.tracks)
+    #expect(matches == [first.id, second.id])
+    try catalog.remove(first.id)  // The first match disappeared while the worker was comparing files.
+    #expect(catalog.tracks.contains { matches.contains($0.id) })
+    try catalog.remove(second.id)
+    #expect(!catalog.tracks.contains { matches.contains($0.id) })
+}
+
+@Test func backupPreservesLegacyDuplicateIdentitiesWithoutGuessingAfterReimport() throws {
+    // The original array-only catalog allowed distinct song IDs for identical bytes.
+    let first = fixture("Legacy first")
+    let second = fixture("Legacy second")
+    var source = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode([first, second]))
+    try source.createPlaylist(named: "Preserve both")
+    let playlistID = try #require(source.playlists.first?.id)
+    try source.addTrack(second.id, to: playlistID)
+    try source.addTrack(first.id, to: playlistID)
+    try source.toggleFavorite(second.id)
+    let digest = String(repeating: "a", count: 64)
+    let fingerprint: (Track) throws -> LibraryBackup.Fingerprint? = { ($0.contentHash ?? digest, $0.byteCount) }
+    let original = try LibraryBackup(catalog: source, songOrder: .artist, fingerprint: fingerprint)
+    let exported = try original.encoded { _ in backupChecksum }
+    let backup = try LibraryBackup(reading: exported) { _ in backupChecksum }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let storage = try LibraryStorage(at: directory)
+    let preserved = try backup.preview(in: source, fingerprint: fingerprint).restore(replacing: source, in: storage)
+    #expect(preserved.playlists.first?.trackIDs == [second.id, first.id])
+    #expect(preserved.favoriteIDs == [second.id])
+    #expect(try storage.load() == preserved)
+
+    // A sole exact reimport cannot safely stand in for both old occurrences.
+    let reimport = fixture("Reimport", hash: digest)
+    var fresh = LibraryCatalog()
+    try fresh.insert(reimport)
+    try storage.save(fresh)
+    let before = try Data(contentsOf: storage.index)
+    #expect(throws: BackupError.conflictingIdentity) {
+        try backup.preview(in: fresh, fingerprint: fingerprint)
+    }
+    #expect(try Data(contentsOf: storage.index) == before)
+
+    // One stable-ID match and one distinct candidate are sufficient to establish the other mapping.
+    var partlyPreserved = LibraryCatalog()
+    try partlyPreserved.insert(first)
+    try partlyPreserved.insert(reimport)
+    let restored = try backup.preview(in: partlyPreserved, fingerprint: fingerprint).restore(
+        replacing: partlyPreserved, in: storage)
+    #expect(restored.playlists.first?.trackIDs == [reimport.id, first.id])
+    #expect(restored.favoriteIDs == [reimport.id])
+
+    // An unmatched stable ID stays missing, never silently aliases the other legacy track.
+    let missing = try backup.preview(in: source) { song in
+        song.id == second.id ? nil : (digest, song.byteCount)
+    }
+    #expect(missing.missing.map(\.id) == [second.id])
+}
+
+@Test func backupRejectsOversizedLocalMembershipAndTextBeforeSerialization() throws {
+    var catalog = LibraryCatalog()
+    let songs = (0..<1_000).map { fixture("Fixture \($0)", hash: String(format: "%064x", $0)) }
+    for song in songs { try catalog.insert(song) }
+    let members = songs.map(\.id)
+    let playlists = (0..<225).map { index in
+        Playlist(id: UUID(), name: "List \(index)", trackIDs: members)
+    }
+    catalog.restoreOrganization(playlists: playlists, favorites: [], order: .title)
+    // 225,000 quoted UUID memberships alone require more than 8 MiB. The arrays share storage in this fixture.
+    #expect(throws: BackupError.tooLarge) {
+        try LibraryBackup(catalog: catalog, songOrder: .title, fingerprint: recordedDigest)
+    }
+
+    var longLabels = LibraryCatalog()
+    let title = String(repeating: "界", count: 5_460)  // 16,380 UTF-8 bytes, within the per-label limit.
+    for index in 0..<520 {
+        try longLabels.insert(fixture(title, hash: String(format: "%064x", index)))
+    }
+    // All individual labels fit; their aggregate cannot fit in the manifest even before escaping.
+    #expect(throws: BackupError.tooLarge) {
+        try LibraryBackup(catalog: longLabels, songOrder: .title, fingerprint: recordedDigest)
+    }
+}

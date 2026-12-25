@@ -4,12 +4,12 @@ An offline iPhone player for audio files you own or have permission to use. Buil
 
 ## Listen
 
-1. Open **Library → Import music**, choose one or more files in Files and allow any file provider to finish downloading its local copy. After import, that provider and network are not required for playback.
+1. Open **Library → Import music**, choose audio files or a folder in Files (where the provider permits it) and allow the provider to finish preparing its local copies. The import report shows discovery and counts as the batch progresses; use **Cancel import** to stop while retaining completed imports. Reopen the report from the progress icon beside the mini player. After import, that provider and network are not required for playback.
 2. Browse Songs, Albums or Artists, or use the dedicated Search tab to find tracks, albums and artists. Tap a song to play its collection. Open a song’s actions to favorite it, queue it, add it to a playlist, or remove the app’s copy. Removing the app’s copy never removes the original in Files.
    Choose **Play Next** or **Play Last** in the song, album or playlist actions menu to queue one or more songs in the displayed collection order. Queueing does not start or interrupt playback. An empty queue selects its first song paused.
 3. Tap the mini player for Now Playing, output routing, shuffle/repeat, sleep timer and the queue sheet. Open the Now Playing options menu for Audio Information. The Library options menu opens Settings, which also provides the timer, queue, audio information and history clearing. The queue reopens paused at the saved position, never playing unexpectedly.
 
-Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M4A) depend on the **actual container and decoder**, not the extension. AIFF and CAF are also admitted when readable. Unplayable and protected assets are rejected. Identical file bytes are treated as duplicates; different encodings of the same song are not. Only extracted cover thumbnails are resized.
+Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M4A) depend on the **actual container and decoder**, not the extension. AIFF and CAF are also admitted when readable. Unplayable and protected assets are rejected. Identical file bytes are treated as duplicates; different encodings of the same song are not. Only extracted cover thumbnails are resized. Folder discovery skips hidden items and packages, refuses symbolic links, and inspects at most 25,000 entries per batch; select smaller folders if that limit is reached. Unknown items after an interrupted scan are not counted. Cancellation waits for an in-flight Files provider request or system copy to finish when it cannot be interrupted safely.
 
 Use **Play All** for the displayed order or **Shuffle All** to start a shuffled collection. The controls also work inside an album, artist, playlist or Favorites. Under **Your playlists**, they play your playlists in order and keep a song each time a playlist contains it. Neither control edits a playlist.
 
@@ -18,6 +18,16 @@ For music imported by earlier versions, open **Library → Settings → Refresh 
 For offline lyrics, open **Now Playing → More playback options → Lyrics**. The app shows supported embedded lyric text from the app-owned audio file. Open **Lyrics options → Import Lyrics File…** to associate a local .lrc file you are authorized to use; the app copies the selected bytes, leaving the original unchanged. Valid timestamps highlight the corresponding lines, while untimed text is readable without inferred timing. Supported file encodings are UTF-8 (optional BOM) and UTF-16 with BOM; oversized, unsupported and empty files show a readable error. Remove the imported lyric file to return to embedded lyrics. No lyrics are fetched online.
 
 **Settings → ReplayGain (attenuation only)** is Off by default. Track or Album reduces level using supported local ReplayGain tags (ordinary ID3 TXXX and FLAC Vorbis comments); the other gain is used if the selected one is missing. Missing gains use unity. Quieter tracks cannot be boosted, and other tagging formats such as M4A freeform tags are not supported. Use **Refresh ReplayGain Tags** for earlier imports. No audio bytes or system volume settings are changed.
+
+Open **Library → Settings → Library Storage** to see the logical sizes of recognized library files. Use **Edit** to select multiple songs, then confirm **Remove Selected**. Only the app’s selected copies and saved references are removed; Files originals are unaffected. Unindexed UUID-named files are listed separately and never automatically cleaned.
+
+## Back up and recover a library
+
+1. In **Library → Settings → Library Backup**, choose **Export Backup** and save the JSON file in Files. Choose **On My iPhone** for a device-local copy, or a location you control that will survive removing the app or losing the phone. Keep a separate copy of your authorized original audio.
+2. On a fresh installation, import the **exact original files** first. Filenames may change; the encoded bytes must match. Then choose **Choose Backup to Restore**. The preview lists missing originals. If an unreadable song is still indexed, export your current organization before removing that broken app entry and reimporting the original. Removing it also removes its local history and references. Older libraries may contain distinct song IDs with byte-identical copies. Backups preserve those IDs, but restoring after reinstall may be ambiguous because duplicate imports are now rejected. Restore against the original IDs when possible; otherwise resolve duplicate entries on the original library and export a new backup. Nothing changes during the preview.
+3. Check the preview, then choose **Replace Library Organization** to replace all current playlists, favorites and the song sort. This is replacement, not merge: export the current organization first if you may want it back. Any intervening library change requires a fresh preview.
+
+The backup contains song IDs, byte counts, SHA-256 fingerprints, titles, artists and albums, plus ordered playlists and membership, favorites, and the library sort. Song labels help identify missing originals; the reimported files supply their own tags. It contains **no audio, artwork, lyrics, history, playback queue/position, timer, or audio-output preferences**. It is not encrypted. Files providers may sync a destination you choose; the app itself does not upload the backup.
 
 ## Ubuntu 24.04: build and deploy
 
@@ -88,6 +98,8 @@ Portable tests cover catalog migration, original-byte copying, validation, playl
 Before shipping on the target phone:
 
 - [ ] Install, launch, import authorized examples of each codec/container, including a malformed file, renamed duplicate and artwork. Cancel a Files selection; verify previous music is still available.
+- [ ] Select a local folder and, where supported, a Files-provider folder with nested audio files, renamed duplicates, unsupported files and an unavailable item. Confirm progress and final counts, cancel during discovery and during import, and check committed tracks and source bytes remain intact. Retry after a provider or storage failure; verify playback remains responsive throughout.
+- [ ] With authorized originals held separately, export to Files and cancel one restore. Test upgrade and reinstall: reimport originals with new filenames, check the missing-file preview, explicitly confirm replacement, and verify playlist order, favorites, sort and unchanged audio bytes. Keep the backup outside the app’s container.
 - [ ] Disable network; play, pause, resume, seek and advance. Compare source and stored file digests for an authorized test import. Read source properties and active session rate separately.
 - [ ] With VoiceOver on, check the collection-specific Play All and Shuffle All labels, focus order, light/dark appearance and largest text size. Start a tagged multi-disc compilation and a playlist; verify the first song, shuffle/unshuffle, return from background, and paused restoration. Empty collections have no playback controls.
 - [ ] Create/edit a playlist, favorite a song, review history, reorder a repeated song in the queue, exercise all repeat/shuffle states and timer expiry. Remove the current track and reopen the app; verify paused restoration and intact originals.
@@ -96,6 +108,8 @@ Before shipping on the target phone:
 - [ ] Lock the display. Test an interruption with and without an end notification, manual recovery, wired disconnect without speaker leakage, Bluetooth and AirPlay changes, and sleep timer expiry while locked.
 - [ ] Check VoiceOver, large Dynamic Type, Reduce Motion, light/dark appearance, native tab minimization, persistent mini player, search and queue presentation, responsiveness, storage failure, peak memory on a large embedded cover and sustained energy on a representative library.
 - [ ] With authorized tagged and untagged files, test ReplayGain Off, Track and Album, including positive requested gain, missing/malformed tags, mode persistence, transitions, system volume, remote commands and speaker, wired, Bluetooth and AirPlay routes. Confirm available attenuation, not full normalization; record actual device measurements/limitations and check original bytes.
+
+- [ ] In Library Storage, compare audio sizes for an authorized import, select multiple songs including the current song, confirm removal and reopen the app. Verify playlists, history, favorites, queue restoration and original files; check responsiveness on a representative large library and a failed/partial storage removal.
 
 ReplayGain attenuation requires physical output verification. There is no verified gapless, full loudness normalization, EQ or bit-perfect mode. This is not a signed or device-qualified release until the checklist passes.
 
