@@ -190,6 +190,13 @@ struct NativeImportCheck {
         artist.dataType = kCMMetadataBaseDataType_UTF8 as String
         artist.value = "Collection" as NSString
 
+        let oversizedArtist = AVMutableMetadataItem()
+        oversizedArtist.identifier = .iTunesMetadataAlbumArtist
+        oversizedArtist.dataType = kCMMetadataBaseDataType_UTF8 as String
+        oversizedArtist.value = String(repeating: "a", count: 1025) as NSString
+        let invalid = await AudioImport.albumTags(in: [oversizedArtist])
+        try require(invalid.artist == nil, "oversized album artist must not be truncated into a release identity")
+
         func number(_ id: AVMetadataIdentifier, _ bytes: [UInt8]) -> AVMetadataItem {
             let item = AVMutableMetadataItem()
             item.identifier = id

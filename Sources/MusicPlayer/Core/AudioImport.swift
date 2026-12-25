@@ -169,10 +169,14 @@ enum AudioImport {
     static func albumTags(in items: [AVMetadataItem]) async -> AlbumTags {
         var albumArtist: String?
         for id in [AVMetadataIdentifier.iTunesMetadataAlbumArtist, .id3MetadataBand] {
-            if let value = await text(id, in: items), let valid = AlbumTags(artist: value).artist {
-                albumArtist = valid
-                break
+            for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: id) {
+                // Release identity must not use a truncated artist name.
+                if let raw = try? await item.load(.stringValue), let valid = AlbumTags(artist: raw).artist {
+                    albumArtist = valid
+                    break
+                }
             }
+            if albumArtist != nil { break }
         }
         let disc = await number(in: items, iTunes: .iTunesMetadataDiscNumber, id3: .id3MetadataPartOfASet)
         let track = await number(in: items, iTunes: .iTunesMetadataTrackNumber, id3: .id3MetadataTrackNumber)

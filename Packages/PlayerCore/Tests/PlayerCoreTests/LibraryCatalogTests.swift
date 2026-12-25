@@ -252,6 +252,16 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
             == AlbumTags())
 }
 
+@Test func oversizedAlbumArtistIsRejectedBeforeNormalizationAndOnCatalogReload() throws {
+    let oversized = "a" + String(repeating: "\u{0301}", count: 2048)
+    #expect(oversized.count == 1 && oversized.utf8.count > 4096)
+    #expect(AlbumTags(artist: oversized).artist == nil)
+    #expect(AlbumTags(artist: String(repeating: "🎵", count: 1024)).artist != nil)
+    #expect(AlbumTags(artist: String(repeating: "a", count: 1025)).artist == nil)
+    let encoded = try JSONEncoder().encode(["artist": oversized])
+    #expect(try JSONDecoder().decode(AlbumTags.self, from: encoded).artist == nil)
+}
+
 @Test func legacyAlbumRefreshUpdatesOnlyMissingTagsAndKeepsPersonalAndPlaybackIdentity() throws {
     let old = fixture("Legacy")
     let removed = fixture("Removed")

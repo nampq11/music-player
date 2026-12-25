@@ -7,9 +7,12 @@ public struct AlbumTags: Codable, Equatable, Sendable {
     public let track: UInt16?
 
     public init(artist: String? = nil, disc: UInt16? = nil, track: UInt16? = nil) {
-        let name = artist?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.artist = name.flatMap {
-            !$0.isEmpty && $0.count <= 1024 && $0.rangeOfCharacter(from: .controlCharacters) == nil ? $0 : nil
+        // Bound the raw UTF-8 data before Unicode trimming and counting; one grapheme can be arbitrarily large.
+        self.artist = artist.flatMap { raw in
+            guard raw.utf8.prefix(4097).count <= 4096 else { return nil }
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !name.isEmpty && name.count <= 1024 && name.rangeOfCharacter(from: .controlCharacters) == nil
+                ? name : nil
         }
         self.disc = disc.flatMap { $0 > 0 ? $0 : nil }
         self.track = track.flatMap { $0 > 0 ? $0 : nil }
@@ -77,11 +80,10 @@ public struct AlbumKey: Hashable, Sendable {
     }
 
     public static func inPlaybackOrder(_ tracks: [Track]) -> [Track] {
-        tracks.sorted { lhs, rhs in
-            let a = Self(lhs)
-            let b = Self(rhs)
-            return a == b ? trackOrder(lhs, rhs) : ordered(a, b)
-        }
+        // Compare release names once per group, not for every pair of tracks in a large library.
+        Dictionary(grouping: tracks) { Self($0) }
+            .sorted { ordered($0.key, $1.key) }
+            .flatMap { $0.value.sorted(by: trackOrder) }
     }
 
     private static func ordered(_ lhs: Self, _ rhs: Self) -> Bool {
