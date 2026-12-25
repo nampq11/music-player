@@ -256,15 +256,16 @@ enum AudioImport {
         return String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
     }
 
-    static func fingerprint(_ url: URL) throws -> (String, Int64) {
+    static func fingerprint(_ url: URL, maximumBytes: Int64? = nil) throws -> (String, Int64) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = SHA256()
         var count: Int64 = 0
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
             try Task.checkCancellation()
-            hash.update(data: chunk)
             count += Int64(chunk.count)
+            if let maximumBytes, count > maximumBytes { throw Failure.unreadable }
+            hash.update(data: chunk)
         }
         return (hash.finalize().map { String(format: "%02x", $0) }.joined(), count)
     }

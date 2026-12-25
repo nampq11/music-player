@@ -31,35 +31,12 @@ enum BackupFiles {
     }
 
     private static func readSelection(_ source: URL) throws -> Data {
-        guard source.isFileURL else { throw BackupError.invalid }
-        let scoped = source.startAccessingSecurityScopedResource()
-        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        guard try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+        do {
+            return try SelectedFileRead.read(source, maximumBytes: LibraryBackup.maxFileBytes)
+        } catch SelectedFileError.invalid {
             throw BackupError.invalid
+        } catch SelectedFileError.tooLarge {
+            throw BackupError.tooLarge
         }
-        var coordinationError: NSError?
-        var result: Result<Data, Error>?
-        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
-            result = Result {
-                let info = try readable.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-                guard info.isRegularFile == true, info.isSymbolicLink == false, let count = info.fileSize, count > 0
-                else { throw BackupError.invalid }
-                guard count <= LibraryBackup.maxFileBytes else { throw BackupError.tooLarge }
-                let file = try FileHandle(forReadingFrom: readable)
-                defer { try? file.close() }
-                var bytes = Data()
-                bytes.reserveCapacity(count)
-                while let part = try file.read(upToCount: min(64 * 1024, count - bytes.count + 1)), !part.isEmpty {
-                    try Task.checkCancellation()
-                    bytes.append(part)
-                    guard bytes.count <= count else { throw BackupError.invalid }
-                }
-                guard bytes.count == count else { throw BackupError.invalid }
-                return bytes
-            }
-        }
-        if let coordinationError { throw coordinationError }
-        guard let result else { throw BackupError.invalid }
-        return try result.get()
     }
 }

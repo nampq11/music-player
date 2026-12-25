@@ -360,6 +360,46 @@ final class LibraryStore {
         } catch { errorMessage = "Listening data could not be removed. \(error.localizedDescription)" }
     }
 
+    // MARK: - Playlist interchange
+
+    func previewPlaylist(_ document: PlaylistInterchange, mediaFolder: URL? = nil) async throws -> PlaylistFiles.Preview
+    {
+        guard let storage else { throw CatalogError.invalidIndex }
+        return try await PlaylistFiles.preview(document, tracks: tracks, storage: storage, folder: mediaFolder)
+    }
+
+    func createImportedPlaylist(
+        named name: String, in folderID: UUID?, trackIDs: [UUID], preview: PlaylistFiles.Preview
+    )
+        throws
+    {
+        guard let storage, !trackIDs.isEmpty, trackIDs.count <= PlaylistInterchange.maxEntries else {
+            throw PlaylistInterchangeError.invalid
+        }
+        let before = Dictionary(uniqueKeysWithValues: preview.tracks.map { ($0.id, $0) })
+        let current = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+        for id in Set(trackIDs) {
+            guard let track = current[id], track == before[id], let url = storage.readableAudioURL(for: track),
+                (try? ImportSource(url, folder: storage.root).validateFile(at: url)) != nil
+            else { throw PlaylistInterchangeError.libraryChanged }
+        }
+        try commit { _ = try $0.createPlaylist(named: name, in: folderID, adding: trackIDs, duplicates: .addAnyway) }
+    }
+
+    func exportPlaylistManifest(_ playlistID: UUID) async throws -> Data {
+        guard let storage, let playlist = playlists.first(where: { $0.id == playlistID }) else {
+            throw CatalogError.notFound
+        }
+        return try await PlaylistFiles.exportManifest(playlist: playlist, tracks: tracks, storage: storage)
+    }
+
+    func exportPlaylistM3U(_ playlistID: UUID, to folder: URL) async throws -> URL {
+        guard let storage, let playlist = playlists.first(where: { $0.id == playlistID }) else {
+            throw CatalogError.notFound
+        }
+        return try await PlaylistFiles.exportM3U(playlist: playlist, tracks: tracks, storage: storage, folder: folder)
+    }
+
     // MARK: - Backup and restore
 
     func exportBackup() async throws -> Data {

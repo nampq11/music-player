@@ -11,6 +11,8 @@ APP_CORE = ROOT / "Sources/MusicPlayer/Core"
 IMPORT_SOURCES = (
     APP_CORE / "Library/LocalLyrics.swift",
     APP_CORE / "Import/AudioImport.swift",
+    APP_CORE / "Import/SelectedFileRead.swift",
+    APP_CORE / "Library/PlaylistFiles.swift",
     APP_CORE / "Playback/NowPlayingArtwork.swift",
     APP_CORE / "Library/BackupFiles.swift",
     ROOT / "scripts/check_native_import.swift",
