@@ -87,6 +87,14 @@ struct ListeningArchive: Codable, Equatable, Sendable {
     private(set) var lifetime: [UUID: ListeningTotal] = [:]
     private(set) var compactedThrough: Int?
 
+    init(
+        days: [Int: [UUID: ListeningTotal]] = [:], lifetime: [UUID: ListeningTotal] = [:], compactedThrough: Int? = nil
+    ) {
+        self.days = days
+        self.lifetime = lifetime
+        self.compactedThrough = compactedThrough
+    }
+
     mutating func collect(_ event: PlayEvent) {
         event.contributions { add($1, on: $0, trackID: event.trackID) }
         compact()

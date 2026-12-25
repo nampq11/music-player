@@ -66,7 +66,10 @@ extension LibraryStorage {
                 }
             }
         }
-        for name in ["library.json", "playback.json", "playback-position.json", "listening-progress.json"] {
+        for name in [
+            "library.sqlite3", "library.sqlite3-journal", "playback.json", "playback-position.json",
+            "listening-progress.json",
+        ] {
             try Task.checkCancellation()
             let file = root.appendingPathComponent(name)
             do {

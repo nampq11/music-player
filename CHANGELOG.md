@@ -36,6 +36,8 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Replace the unreleased whole-file JSON catalog with native SQLite transactional row updates, preserving offline media, playlist occurrences, and metadata backup compatibility. Previous JSON test libraries are detected and left intact; no automatic catalog migration or same-container downgrade is supported. ([#69](https://github.com/nampq11/music-player/issues/69))
+
 - Polish the approved music-first interface with inline root titles, Library playback actions in its options menu, remembered Pins expansion, pinned playlist rows, dedicated global Search tab with session-only recent searches, optional Pins display, a lighter progress indicator in the native mini player, focused Now Playing transport and flatter queue and track information. Preserve the existing library and playback workflows.
 
 - Refine the native Library, Playlists, Search, Mini Player, Now Playing, Queue, and Track Info screens. Add device-local library display controls for artwork, duration, compact rows and the initial browse view; preserve saved organization, playback and queue behavior. Physical-device verification remains outstanding. ([#59](https://github.com/nampq11/music-player/pull/59))

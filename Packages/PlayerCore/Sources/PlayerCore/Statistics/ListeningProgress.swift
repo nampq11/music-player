@@ -42,10 +42,10 @@ extension LibraryStorage {
     /// Persist the old snapshot before scrubbing its sidecar, so a replacement failure cannot lose prior progress.
     public func saveRemovingListening(_ updated: LibraryCatalog, replacing previous: LibraryCatalog) throws {
         if try Self.regularFilePresent(listeningProgressURL) {
-            try save(previous)
+            try save(previous, replacing: previous)
             try discardListeningProgress()
         }
-        try save(updated)
+        try save(updated, replacing: previous)
     }
 
     /// Privacy removal must not leave an orphaned checkpoint containing the dates the user erased.

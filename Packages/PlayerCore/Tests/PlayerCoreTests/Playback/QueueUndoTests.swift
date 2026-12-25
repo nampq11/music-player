@@ -135,5 +135,5 @@ private func undoRestoresTheExactPreEditOccurrencesAndPlayhead(_ edit: Edit) asy
     #expect(reboot.queue.entries == saved.queue.entries && reboot.queue.currentEntryID == previouslySelected)
     #expect(reboot.position == 13 && reboot.generation == generation)
     let files = try FileManager.default.contentsOfDirectory(atPath: library.storage.root.path)
-    #expect(Set(files) == ["Music", "Artwork", "playback.json", "playback-position.json"])
+    #expect(Set(files) == ["Music", "Artwork", "library.sqlite3", "playback.json", "playback-position.json"])
 }

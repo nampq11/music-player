@@ -72,11 +72,18 @@ jobs:
             --volume "$RUNNER_TEMP/swiftlint-static:/usr/local/bin/swiftlint:ro" \
             swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64 \
             swiftlint lint --strict --no-cache --reporter github-actions-logging
+      - name: Prepare native SQLite development headers
+        run: |
+          # The pinned Swift base provides the runtime, but portable C interop needs system headers and the linker symlink.
+          docker build --tag fermata-swift-sqlite - <<'DOCKERFILE'
+          FROM swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+          RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
       - name: Test PlayerCore with Swift 6.4.4 on Ubuntu 24.04
         run: |
           docker run --rm --network none \
             --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src \
-            swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64 \
+            fermata-swift-sqlite \
             swift test --package-path Packages/PlayerCore --scratch-path /tmp/core-build
 
   ios-native:

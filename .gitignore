@@ -29,3 +29,9 @@ DerivedData/
 *.aif
 *.aiff
 *.caf
+
+# Local catalog and SQLite recovery files (may contain private library metadata)
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm

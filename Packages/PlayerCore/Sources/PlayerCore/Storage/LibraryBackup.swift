@@ -189,7 +189,7 @@ public struct LibraryBackup: Sendable {
         public func restore(replacing current: LibraryCatalog, in storage: LibraryStorage) throws -> LibraryCatalog {
             guard baseline == current else { throw BackupError.stale }
             guard let restored else { throw BackupError.missingOriginals }
-            try storage.save(restored)
+            try storage.save(restored, replacing: current)
             return restored
         }
     }

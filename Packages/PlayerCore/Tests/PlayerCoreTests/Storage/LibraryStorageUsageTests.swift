@@ -110,15 +110,16 @@ import Testing
     try bytes.write(to: store.artworkURL(for: song.id))
     var catalog = LibraryCatalog()
     try catalog.insert(song)
-    let catalogBackup = outside.appendingPathComponent("library.json")
-    let saved = try JSONEncoder().encode(catalog)
-    try saved.write(to: catalogBackup)
+    try store.save(catalog)
+    let catalogBackup = outside.appendingPathComponent("Preserved.sqlite3")
+    let saved = try Data(contentsOf: store.index)
+    try manager.moveItem(at: store.index, to: catalogBackup)
     try manager.createSymbolicLink(at: store.index, withDestinationURL: catalogBackup)
     #expect(throws: CatalogError.invalidIndex) { try store.commitRemoval([song.id], from: catalog) }
     #expect(try Data(contentsOf: catalogBackup) == saved && Data(contentsOf: audio) == bytes)
     #expect(try Data(contentsOf: store.artworkURL(for: song.id)) == bytes)
     try manager.removeItem(at: store.index)
-    let missingTarget = outside.appendingPathComponent("Missing.json")
+    let missingTarget = outside.appendingPathComponent("Missing.sqlite3")
     try manager.createSymbolicLink(at: store.index, withDestinationURL: missingTarget)
     #expect(throws: CatalogError.invalidIndex) { try store.commitRemoval([song.id], from: catalog) }
     #expect(!manager.fileExists(atPath: missingTarget.path))
@@ -128,7 +129,7 @@ import Testing
     #expect(throws: (any Error).self) { try store.commitRemoval([song.id], from: catalog) }
     #expect(try Data(contentsOf: audio) == bytes)
     try manager.removeItem(at: store.index)
-    try store.save(catalog)
+    try manager.moveItem(at: catalogBackup, to: store.index)
     // A replaced parent directory must never redirect cleanup to originals.
     let external = outside.appendingPathComponent(song.fileName)
     try bytes.write(to: external)
