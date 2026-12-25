@@ -132,4 +132,4 @@ Before changing engines, compare the same authorized files and fixed routes on t
 
 ## Verification
 
-See the [build and device procedure](../README.md#ubuntu-2404-build-and-deploy). CI intentionally separates portable tests from an unsigned xtool package and an Apple-framework import smoke. There is no SDK archive, signing identity or test recording in the repository.
+See the [build and device procedure](../README.md#ubuntu-2404-build-and-deploy). CI runs fast checks during draft review and a single full native job for a ready integration candidate. Its stable merge gate rejects deferral, missing results and failures for selected checks; main code pushes and manual dispatch preserve independent verification. There is no SDK archive, signing identity or test recording in the repository.

@@ -2,6 +2,7 @@ name: Verify Music Player
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   workflow_dispatch:
@@ -32,9 +33,14 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: python3 scripts/ci_scope.py
       - run: python3 -m unittest discover -s scripts -p test_ci_scope.py
       - run: python3 scripts/check_source.py
+      - name: Record the checked-out revision and tree
+        run: |
+          echo "Commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Tree: $(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_STEP_SUMMARY"
 
   portable:
     needs: scope
@@ -73,10 +79,17 @@ jobs:
             swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64 \
             swift test --package-path Packages/PlayerCore --scratch-path /tmp/core-build
 
-  ios:
-    needs: scope
-    if: needs.scope.outputs.ios != 'false'
-    # After scope, queue the Apple runner independently of portable checks.
+  ios-native:
+    needs: [scope, portable]
+    # Draft revisions get the fast review checks only; do not allocate an Apple
+    # runner for a revision that has already failed the portable review.
+    if: >-
+      ${{ !cancelled() &&
+          needs.scope.result == 'success' &&
+          needs.scope.outputs.ios == 'true' &&
+          ((needs.scope.outputs.portable == 'true' && needs.portable.result == 'success') ||
+           (needs.scope.outputs.portable == 'false' && needs.portable.result == 'skipped')) &&
+          (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     # Standard runner with Apple's iOS 27 SDK; no IDE, project or signing account.
     runs-on: xcode-27
     env:
@@ -194,14 +207,18 @@ jobs:
           trap 'xcrun simctl delete "$device" >/dev/null || true' EXIT
           # Avoid CPU and memory contention between compilation and simulator startup.
           export MUSIC_PLAYER_SDK_ROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-          xtool dev build --triple "$(uname -m)-apple-ios-simulator"
+          time xtool dev build --triple "$(uname -m)-apple-ios-simulator"
           xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
           python3 scripts/check_source.py --app xtool/MusicPlayer.app \
             --sdk "$(xcrun --sdk iphonesimulator --show-sdk-version)" --simulator
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
+          echo "::group::Boot simulator"
+          time xcrun simctl boot "$device"
+          time xcrun simctl bootstatus "$device" -b
+          echo "::endgroup::"
           app="xtool/MusicPlayer.app"
-          xcrun simctl install "$device" "$app"
+          echo "::group::Install simulator bundle"
+          time xcrun simctl install "$device" "$app"
+          echo "::endgroup::"
           bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
           launch="$(xcrun simctl launch "$device" "$bundle_id")"
           pid="${launch##*: }"
@@ -248,3 +265,24 @@ jobs:
           tesseract --version
           python3 scripts/check_source.py --previews \
             "$RUNNER_TEMP/ui-preview/library-light.png" "$RUNNER_TEMP/ui-preview/library-dark.png"
+
+  # Keep the existing required check name. A skipped GitHub Actions job is
+  # reported as successful, so the runner job itself cannot be the merge gate.
+  ios:
+    needs: [scope, portable, ios-native]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require every selected check
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          PORTABLE_REQUIRED: ${{ needs.scope.outputs.portable }}
+          PORTABLE_RESULT: ${{ needs.portable.result }}
+          IOS_REQUIRED: ${{ needs.scope.outputs.ios }}
+          IOS_RESULT: ${{ needs.ios-native.result }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: python3 scripts/ci_scope.py --gate

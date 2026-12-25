@@ -3,10 +3,11 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from ci_scope import changed_paths, classify
+from ci_scope import changed_paths, classify, gate_failures
 
 
 class ScopeTests(unittest.TestCase):
@@ -50,6 +51,54 @@ class ScopeTests(unittest.TestCase):
         for paths, expected in cases.items():
             with self.subTest(paths=paths):
                 self.assertEqual(classify(list(paths)), expected)
+
+    def test_merge_gate_fails_closed(self):
+        # A selected skip includes a draft or a runner that never executes.
+        cases = (
+            ("success", "true", "success", "true", "success", True),
+            ("success", "false", "skipped", "false", "skipped", True),
+            ("success", "true", "success", "false", "skipped", True),
+            ("success", "false", "skipped", "true", "success", True),
+            ("success", "true", "success", "true", "skipped", False),
+            ("success", "true", "skipped", "true", "success", False),
+            ("success", "true", "failure", "true", "skipped", False),
+            ("success", "true", "success", "true", "failure", False),
+            ("success", "true", "success", "true", "cancelled", False),
+            ("success", "true", "success", "true", "", False),
+            ("success", "false", "failure", "false", "skipped", False),
+            ("success", "false", "skipped", "false", "cancelled", False),
+            ("success", "", "success", "true", "success", False),
+            ("success", "true", "success", "maybe", "success", False),
+            ("failure", "false", "skipped", "false", "skipped", False),
+            ("cancelled", "true", "success", "true", "success", False),
+            ("skipped", "false", "skipped", "false", "skipped", False),
+            ("", "false", "skipped", "false", "skipped", False),
+        )
+        for *results, expected in cases:
+            with self.subTest(results=results):
+                self.assertEqual(not gate_failures(*results), expected)
+
+    def test_merge_gate_command(self):
+        script = Path(__file__).with_name("ci_scope.py").resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary.md"
+            env = {
+                **os.environ,
+                "GITHUB_STEP_SUMMARY": str(summary),
+                "SCOPE_RESULT": "success",
+                "PORTABLE_REQUIRED": "true",
+                "PORTABLE_RESULT": "success",
+                "IOS_REQUIRED": "true",
+                "IOS_RESULT": "skipped",
+                "PR_DRAFT": "true",
+            }
+            for result, expected in (("skipped", 1), ("cancelled", 1), ("success", 0)):
+                with self.subTest(result=result):
+                    env["IOS_RESULT"] = result
+                    proc = subprocess.run([sys.executable, str(script), "--gate"], env=env, capture_output=True)
+                    self.assertEqual(proc.returncode, expected, proc.stderr.decode())
+            self.assertIn("Not ready to merge", summary.read_text())
+            self.assertIn("All selected checks passed", summary.read_text())
 
     def test_actual_git_diffs(self):
         with tempfile.TemporaryDirectory() as directory:

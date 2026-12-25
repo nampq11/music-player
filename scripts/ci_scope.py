@@ -5,6 +5,7 @@ import os
 from pathlib import PurePosixPath
 import re
 import subprocess
+import sys
 
 LIGHTWEIGHT_FILES = {
     ".gitignore", "AGENTS.md", "README.md", "CHANGELOG.md", "CONTRIBUTING.md",
@@ -59,6 +60,42 @@ def changed_paths(event: str, before: str, head: str) -> list[str]:
     return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
 
 
+def gate_failures(
+    scope: str, portable_required: str, portable: str, ios_required: str, ios: str
+) -> list[str]:
+    """Gate results from the same workflow run; a selected skip is never a pass."""
+    if scope != "success":
+        return [f"Scope must pass (got {scope or 'missing'})."]
+
+    failures = []
+    for name, required, result in (("portable", portable_required, portable), ("ios-native", ios_required, ios)):
+        if required not in {"true", "false"}:
+            failures.append(f"{name}: missing or invalid scope decision.")
+        elif result != "success" and not (required == "false" and result == "skipped"):
+            failures.append(f"{name}: {result or 'missing'}; required={required}.")
+    return failures
+
+
+def run_gate() -> int:
+    failures = gate_failures(
+        os.getenv("SCOPE_RESULT", ""),
+        os.getenv("PORTABLE_REQUIRED", ""),
+        os.getenv("PORTABLE_RESULT", ""),
+        os.getenv("IOS_REQUIRED", ""),
+        os.getenv("IOS_RESULT", ""),
+    )
+    if failures:
+        summary = "Not ready to merge.\n" + "\n".join(f"- {failure}" for failure in failures)
+        if os.getenv("PR_DRAFT") == "true":
+            summary += "\nMark the pull request ready for review to run the required Apple verification."
+    else:
+        summary = "All selected checks passed. Only scope-authorized skips are accepted."
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
+        print(summary, file=stream)
+    print(summary)
+    return int(bool(failures))
+
+
 def main() -> None:
     event = os.environ["GITHUB_EVENT_NAME"]
     if event == "pull_request":
@@ -70,11 +107,14 @@ def main() -> None:
     outputs = f"portable={str(portable).lower()}\nios={str(ios).lower()}\n"
     with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
         stream.write(outputs)
+    ios_summary = "skip (unaffected)"
+    if ios:
+        ios_summary = "required for merge; deferred in draft" if os.getenv("PR_DRAFT") == "true" else "run"
     summary = (
         f"Changed paths: {len(paths)} (empty or unavailable diff: full verification).\n"
         f"- Static project checks: always\n"
         f"- Portable Swift checks: {'run' if portable else 'skip'}\n"
-        f"- iOS build and simulator: {'run' if ios else 'skip'}\n"
+        f"- iOS build and simulator: {ios_summary}\n"
     )
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
         stream.write(summary)
@@ -82,4 +122,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--gate"]:
+        sys.exit(run_gate())
+    if sys.argv[1:]:
+        sys.exit("Usage: ci_scope.py [--gate]")
     main()
