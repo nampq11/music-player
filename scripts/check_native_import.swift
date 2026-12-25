@@ -1,4 +1,5 @@
 // Headless Apple-framework smoke test. The temporary PCM fixture is silent; nothing plays.
+import AVFoundation
 import Foundation
 import PlayerCore
 
@@ -65,6 +66,37 @@ struct NativeImportCheck {
         try require(refreshed[imported.id] == expected, "refresh from owned copy")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("tagged copy") }
         try require(try Data(contentsOf: copy) == bytes, "metadata scan must not rewrite audio")
+        try storage.discard(imported)
+    }
+
+    /// Generate an actual tagged MPEG-4 container from the private silent WAV fixture.
+    private static func checkM4AImport(from silence: URL, storage: LibraryStorage, root: URL) async throws {
+        let file = root.appendingPathComponent("Tagged.m4a")
+        guard
+            let session = AVAssetExportSession(
+                asset: LocalAudioAsset.open(silence), presetName: AVAssetExportPresetAppleM4A)
+        else { throw Failure.mismatch("cannot export silent M4A fixture") }
+        let artist = AVMutableMetadataItem()
+        artist.identifier = .iTunesMetadataAlbumArtist
+        artist.dataType = kCMMetadataBaseDataType_UTF8 as String
+        artist.value = "Collection" as NSString
+
+        func number(_ id: AVMetadataIdentifier, _ bytes: [UInt8]) -> AVMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = id
+            item.dataType = kCMMetadataBaseDataType_RawData as String
+            item.value = Data(bytes) as NSData
+            return item
+        }
+        session.metadata = [
+            artist, number(.iTunesMetadataTrackNumber, [0, 0, 0, 3, 0, 12, 0, 0]),
+            number(.iTunesMetadataDiscNumber, [0, 0, 0, 2, 0, 2]),
+        ]
+        try await session.export(to: file, as: .m4a)
+        let imported = try await AudioImport.prepare(file, storage: storage)
+        try require(imported.albumTags == AlbumTags(artist: "Collection", disc: 2, track: 3), "M4A album tags")
+        guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("M4A copy") }
+        try require(try Data(contentsOf: copy) == Data(contentsOf: file), "import must not re-encode M4A")
         try storage.discard(imported)
     }
 
@@ -136,6 +168,7 @@ struct NativeImportCheck {
         let bytes = silentWAV()
         let source = root.appendingPathComponent("Source.wav")
         try bytes.write(to: source)
+        try await checkM4AImport(from: source, storage: storage, root: root)
         let track = try await AudioImport.prepare(source, storage: storage)
         guard let copy = storage.audioURL(for: track) else { throw Failure.mismatch("copy path") }
         try require(try Data(contentsOf: copy) == bytes, "copy must match original")
