@@ -18,6 +18,10 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public let artworkAvailable: Bool?
     public internal(set) var albumTags: AlbumTags?
     public internal(set) var replayGain: ReplayGainTags?
+    public internal(set) var descriptiveTags: DescriptiveTags?
+    public let addedAt: Date?
+    public var genre: String? { descriptiveTags?.genre }
+    public var releaseYear: Int? { descriptiveTags?.releaseYear }
 
     public init(
         id: UUID = UUID(),
@@ -35,7 +39,8 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         contentHash: String? = nil,
         artworkAvailable: Bool? = nil,
         albumTags: AlbumTags? = nil,
-        replayGain: ReplayGainTags? = nil
+        replayGain: ReplayGainTags? = nil,
+        descriptiveTags: DescriptiveTags? = nil, addedAt: Date? = nil
     ) {
         self.id = id
         self.fileName = fileName
@@ -53,6 +58,8 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         self.artworkAvailable = artworkAvailable
         self.albumTags = albumTags
         self.replayGain = replayGain
+        self.descriptiveTags = descriptiveTags
+        self.addedAt = addedAt
     }
 
     // The first importer stored the raw Core Audio sample rate, including its zero/unknown sentinel.
@@ -78,8 +85,10 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
 
     /// Include both performing and album artists when searching a compilation.
     public func matches(_ term: String) -> Bool {
-        [title, artist, album].contains { $0.localizedCaseInsensitiveContains(term) }
-            || albumTags?.artist?.localizedCaseInsensitiveContains(term) == true
+        let text = SearchText(term)
+        return !text.isEmpty
+            && ([title, artist, album].contains { text.rank($0) != .max }
+                || albumTags?.artist.map { text.rank($0) != .max } == true)
     }
 }
 

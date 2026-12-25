@@ -38,6 +38,8 @@ public struct LibraryBackup: Sendable {
     fileprivate struct Manifest: Codable, Sendable {
         let songs: [Song]
         let playlists: [Playlist]
+        let folders: [PlaylistFolder]?
+        var version: Int { folders == nil ? 1 : 2 }
         let favorites: [UUID]
         let songOrder: SongOrder
     }
@@ -75,7 +77,10 @@ public struct LibraryBackup: Sendable {
                 byteCount: track.byteCount, sha256: digest)
         }
         let favorites = songs.compactMap { catalog.favoriteIDs.contains($0.id) ? $0.id : nil }
-        try self.init(Manifest(songs: songs, playlists: catalog.playlists, favorites: favorites, songOrder: songOrder))
+        try self.init(
+            Manifest(
+                songs: songs, playlists: catalog.playlists,
+                folders: catalog.folders.isEmpty ? nil : catalog.folders, favorites: favorites, songOrder: songOrder))
     }
 
     private init(_ manifest: Manifest) throws {
@@ -90,6 +95,7 @@ public struct LibraryBackup: Sendable {
             }),
             favorites.count == manifest.favorites.count, favorites.isSubset(of: ids),
             Set(manifest.playlists.map(\.id)).count == manifest.playlists.count,
+            PlaylistFolder.isValidHierarchy(manifest.folders ?? [], playlists: manifest.playlists),
             Set(manifest.playlists.map { LibraryCatalog.nameKey($0.name) }).count == manifest.playlists.count,
             manifest.playlists.allSatisfy({ list in
                 list.name.utf8.count <= 4096 && LibraryCatalog.isValidName(list.name)
@@ -125,8 +131,15 @@ public struct LibraryBackup: Sendable {
             try charge(song.artist.utf8.count)
             try charge(song.album.utf8.count)
         }
+        for folder in manifest.folders ?? [] {
+            try Task.checkCancellation()
+            try charge(1, each: 38 + 2 + 2)
+            try charge(folder.name.utf8.count)
+            if folder.parentID != nil { try charge(1, each: 38) }
+        }
         for playlist in manifest.playlists {
             try Task.checkCancellation()
+            if playlist.folderID != nil { try charge(1, each: 38) }
             try charge(playlist.name.utf8.count)
             try charge(playlist.trackIDs.count, each: 38)
         }
@@ -138,7 +151,7 @@ public struct LibraryBackup: Sendable {
         guard bytes.count <= Self.maxManifestBytes else { throw BackupError.tooLarge }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
-        let encoded = try encoder.encode(Envelope(version: 1, sha256: checksum(bytes), manifest: bytes))
+        let encoded = try encoder.encode(Envelope(version: manifest.version, sha256: checksum(bytes), manifest: bytes))
         guard encoded.count <= Self.maxFileBytes else { throw BackupError.tooLarge }
         return encoded
     }
@@ -151,7 +164,9 @@ public struct LibraryBackup: Sendable {
             guard sealed.sha256.isSHA256Hex, checksum(sealed.manifest) == sealed.sha256 else {
                 throw BackupError.checksum
             }
-            try self.init(JSONDecoder().decode(Manifest.self, from: sealed.manifest))
+            let manifest = try JSONDecoder().decode(Manifest.self, from: sealed.manifest)
+            guard manifest.version == sealed.version else { throw BackupError.invalid }
+            try self.init(manifest)
         } catch let error as BackupError {
             throw error
         } catch is CancellationError {
@@ -164,6 +179,7 @@ public struct LibraryBackup: Sendable {
     public struct Preview: Sendable {
         public let songCount: Int
         public let playlistCount: Int
+        public let folderCount: Int
         public let favoriteCount: Int
         public let songOrder: SongOrder
         public let missing: [Song]
@@ -228,16 +244,18 @@ public struct LibraryBackup: Sendable {
                     guard let localID = mapping[id] else { throw BackupError.invalid }
                     return localID
                 }
-                return Playlist(id: list.id, name: list.name, trackIDs: mapped)
+                return Playlist(id: list.id, name: list.name, trackIDs: mapped, folderID: list.folderID)
             }
             var candidate = catalog
             candidate.restoreOrganization(
-                playlists: playlists, favorites: Set(manifest.favorites.compactMap { mapping[$0] }),
+                playlists: playlists, folders: manifest.folders ?? [],
+                favorites: Set(manifest.favorites.compactMap { mapping[$0] }),
                 order: manifest.songOrder)
             restored = candidate
         }
         return Preview(
             songCount: manifest.songs.count, playlistCount: manifest.playlists.count,
+            folderCount: manifest.folders?.count ?? 0,
             favoriteCount: manifest.favorites.count, songOrder: manifest.songOrder, missing: missing,
             baseline: catalog, restored: restored)
     }
@@ -254,9 +272,14 @@ private struct BackupField: CodingKey, ExpressibleByStringLiteral {
 }
 
 extension Decoder {
-    fileprivate func backupFields(_ expected: Set<String>) throws -> KeyedDecodingContainer<BackupField> {
+    fileprivate func backupFields(_ required: Set<String>, optional: Set<String> = []) throws -> KeyedDecodingContainer<
+        BackupField
+    > {
         let fields = try container(keyedBy: BackupField.self)
-        guard Set(fields.allKeys.map(\.stringValue)) == expected else { throw BackupError.invalid }
+        let keys = Set(fields.allKeys.map(\.stringValue))
+        guard required.isSubset(of: keys), keys.subtracting(required).isSubset(of: optional) else {
+            throw BackupError.invalid
+        }
         return fields
     }
 }
@@ -272,7 +295,7 @@ extension KeyedDecodingContainer where Key == BackupField {
 extension LibraryBackup.Envelope {
     init(from decoder: Decoder) throws {
         version = try decoder.container(keyedBy: BackupField.self).decode(Int.self, forKey: "version")
-        guard version == 1 else { throw BackupError.version }
+        guard version == 1 || version == 2 else { throw BackupError.version }
         let fields = try decoder.backupFields(["version", "sha256", "manifest"])
         sha256 = try fields.decode(String.self, forKey: "sha256")
         manifest = try fields.decode(Data.self, forKey: "manifest")
@@ -281,7 +304,20 @@ extension LibraryBackup.Envelope {
 
 extension LibraryBackup.Manifest {
     init(from decoder: Decoder) throws {
-        let fields = try decoder.backupFields(["songs", "playlists", "favorites", "songOrder"])
+        let fields = try decoder.backupFields(["songs", "playlists", "favorites", "songOrder"], optional: ["folders"])
+        if fields.contains("folders") {
+            var folderItems = try fields.limitedList("folders", limit: PlaylistFolder.countLimit)
+            var decoded: [PlaylistFolder] = []
+            while !folderItems.isAtEnd {
+                let item = try folderItems.superDecoder()
+                let record = try item.backupFields(["id", "name"], optional: ["parentID"])
+                if record.contains("parentID") { _ = try record.decode(UUID.self, forKey: "parentID") }
+                decoded.append(try PlaylistFolder(from: item))
+            }
+            folders = decoded
+        } else {
+            folders = nil
+        }
         songOrder = try fields.decode(SongOrder.self, forKey: "songOrder")
         var list = try fields.limitedList("songs", limit: LibraryBackup.maxSongs)
         var records: [LibraryBackup.Song] = []
@@ -297,7 +333,9 @@ extension LibraryBackup.Manifest {
         var decodedLists: [Playlist] = []
         while !groups.isAtEnd {
             let item = try groups.superDecoder()
-            let record = try item.backupFields(["id", "name", "trackIDs"])
+            let record = try item.backupFields(
+                ["id", "name", "trackIDs"], optional: folders == nil ? [] : ["folderID"])
+            if record.contains("folderID") { _ = try record.decode(UUID.self, forKey: "folderID") }
             _ = try record.limitedList("trackIDs", limit: LibraryBackup.maxSongs)
             decodedLists.append(try Playlist(from: item))
         }

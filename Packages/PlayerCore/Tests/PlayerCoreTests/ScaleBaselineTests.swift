@@ -51,7 +51,12 @@ import Testing
     }
 
     try measure(
-        "search.filter", run: { tracks.filter { $0.matches("marker") } },
+        "search.ranked", run: { try TrackQuery(text: "marker").results(in: tracks) },
+        check: { matches in
+            #expect(matches.count == count / 10)
+        })
+    try measure(
+        "search.typo", run: { try TrackQuery(text: "makrer").results(in: tracks) },
         check: { matches in
             #expect(matches.count == count / 10)
         })

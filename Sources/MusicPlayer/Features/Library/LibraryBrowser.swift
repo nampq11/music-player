@@ -263,16 +263,25 @@ struct SongCollection: View {
             if tracks.isEmpty {
                 ContentUnavailableView("No songs yet", systemImage: "music.note.list")
             } else {
-                List {
-                    overview(for: tracks)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 8, trailing: 16))
-                        .listRowSeparator(.hidden)
-                    CollectionPlaybackControls(collection: kind.title) { tracks }
+                ScopedTrackSearch(tracks: tracks) { query, scopes in
+                    List {
+                        overview(for: tracks)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 8, trailing: 16))
+                            .listRowSeparator(.hidden)
+                        Group {
+                            if query.isFiltered {
+                                ScopePlaybackControls(name: kind.title, scopes: scopes)
+                            } else {
+                                CollectionPlaybackControls(collection: kind.title) { scopes.results }
+                            }
+                        }
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
                         .listRowSeparator(.hidden)
-                    SongRows(tracks: tracks)
+                        if scopes.results.isEmpty { Text("No matching songs.").foregroundStyle(.secondary) }
+                        SongRows(tracks: scopes.results)
+                    }
+                    .listStyle(.plain)
                 }
-                .listStyle(.plain)
             }
         }
         .navigationTitle(kind.title)

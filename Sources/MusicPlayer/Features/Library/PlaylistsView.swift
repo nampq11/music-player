@@ -3,72 +3,103 @@ import PlayerCore
 import SwiftUI
 
 struct PlaylistsView: View {
+    var folderID: UUID? = nil
     @Environment(LibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.libraryDisplay) private var display
     @State private var creating = false
+    @State private var creatingFolder = false
     @State private var name = ""
 
     private var compact: Bool { display.compactRows && !typeSize.isAccessibilitySize }
     private var coverSize: CGFloat { compact ? 36 : 44 }
     private var rowPadding: CGFloat { compact ? 2 : 5 }
 
+    private var folder: PlaylistFolder? { folderID.flatMap { id in library.folders.first { $0.id == id } } }
+
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                savedCollections
-                    .padding(.bottom, 20)
-
-                Text("Your playlists")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 8)
-
-                if library.playlists.isEmpty {
-                    Button(action: beginCreating) {
-                        Label("Create your first playlist", systemImage: "plus")
-                            .frame(minHeight: 44)
+        Group {
+            if folderID == nil || folder != nil {
+                browser
+            } else {
+                ContentUnavailableView("Folder unavailable", systemImage: "folder")
+            }
+        }
+        .buttonStyle(.plain)
+        .navigationTitle(folder?.name ?? "Playlists")
+        .toolbar {
+            if folderID == nil || folder != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("New Playlist…", systemImage: "music.note.list") { beginCreating() }
+                        Button("New Folder…", systemImage: "folder.badge.plus") { beginCreating(folder: true) }
+                    } label: {
+                        Label("Create playlist or folder", systemImage: "plus")
                     }
+                }
+            }
+        }
+        .alert(creatingFolder ? "New Folder" : "New Playlist", isPresented: $creating) {
+            TextField(creatingFolder ? "Folder name" : "Playlist name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                if creatingFolder {
+                    library.createFolder(named: name, in: folderID)
                 } else {
+                    _ = library.createPlaylist(named: name, in: folderID)
+                }
+            }
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private var browser: some View {
+        let visible = library.playlists.filter { $0.folderID == folderID }
+        let children = library.folders.filter { $0.parentID == folderID }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if folderID == nil {
+                    savedCollections.padding(.bottom, 20)
+                    Text("Your playlists")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.bottom, 8)
                     if library.playlists.contains(where: { !$0.trackIDs.isEmpty }) {
                         CollectionPlaybackControls(collection: "Your playlists") {
                             library.songs(in: library.playlists)
                         }
                         .padding(.bottom, 8)
                     }
-                    playlistRows
                 }
-
-                NavigationLink {
-                    HistoryView()
-                } label: {
-                    HStack {
-                        Label("Playback history", systemImage: "clock.arrow.circlepath")
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .accessibilityHidden(true)
+                PlaylistFolderRows(parentID: folderID, folders: children)
+                playlistRows(visible)
+                if children.isEmpty && visible.isEmpty {
+                    Button {
+                        beginCreating()
+                    } label: {
+                        Label(folderID == nil ? "Create your first playlist" : "Create a playlist", systemImage: "plus")
+                            .frame(minHeight: 44)
                     }
-                    .foregroundStyle(.secondary)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
                 }
-                .padding(.top, 12)
+                if folderID == nil {
+                    NavigationLink {
+                        HistoryView()
+                    } label: {
+                        HStack {
+                            Label("Playback history", systemImage: "clock.arrow.circlepath")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .padding(.top, 12)
+                }
             }
             .padding()
-        }
-        .buttonStyle(.plain)
-        .navigationTitle("Playlists")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: beginCreating) { Label("New playlist", systemImage: "plus") }
-            }
-        }
-        .alert("New Playlist", isPresented: $creating) {
-            TextField("Playlist name", text: $name)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") { _ = library.createPlaylist(named: name) }
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
@@ -107,10 +138,10 @@ struct PlaylistsView: View {
         }
     }
 
-    private var playlistRows: some View {
+    private func playlistRows(_ playlists: [Playlist]) -> some View {
         // Only look for real stored covers when they are visible.
-        let artwork = display.showsArtwork ? playlistArtwork() : [:]
-        return ForEach(library.playlists) { playlist in
+        let artwork = display.showsArtwork ? playlistArtwork(in: playlists) : [:]
+        return ForEach(playlists) { playlist in
             HStack(spacing: 4) {
                 NavigationLink {
                     PlaylistDetail(id: playlist.id)
@@ -138,15 +169,16 @@ struct PlaylistsView: View {
         }
     }
 
-    private func playlistArtwork() -> [UUID: Track] {
-        let wanted = Set(library.playlists.lazy.flatMap(\.trackIDs))
+    private func playlistArtwork(in playlists: [Playlist]) -> [UUID: Track] {
+        let wanted = Set(playlists.lazy.flatMap(\.trackIDs))
         guard !wanted.isEmpty else { return [:] }
         return Dictionary(
             uniqueKeysWithValues: library.tracks.lazy.filter { $0.artworkAvailable == true && wanted.contains($0.id) }
                 .map { ($0.id, $0) })
     }
 
-    private func beginCreating() {
+    private func beginCreating(folder: Bool = false) {
+        creatingFolder = folder
         name = ""
         creating = true
     }
@@ -162,49 +194,61 @@ struct PlaylistDetail: View {
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
             let songs = library.songs(in: [playlist])
-            List {
-                if !songs.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 12) {
-                            if display.showsArtwork {
-                                let cover = songs.first { $0.artworkAvailable == true }
-                                CoverArt(
-                                    url: cover.flatMap { library.artworkURL(for: $0) }, placeholder: "music.note.list"
-                                )
-                                .frame(width: 64, height: 64)
+            ScopedTrackSearch(tracks: songs) { query, scopes in
+                let editableOrder = !query.isFiltered && (query.sort == .relevance || query.sort == .collection)
+                List {
+                    if !songs.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 12) {
+                                if display.showsArtwork {
+                                    let cover = songs.first { $0.artworkAvailable == true }
+                                    CoverArt(
+                                        url: cover.flatMap { library.artworkURL(for: $0) },
+                                        placeholder: "music.note.list"
+                                    ).frame(width: 64, height: 64)
+                                }
+                                Text(songCountLabel(songs.count)).font(.subheadline).foregroundStyle(.secondary)
                             }
-                            Text(songCountLabel(songs.count))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                            if query.isFiltered {
+                                ScopePlaybackControls(name: playlist.name, scopes: scopes)
+                            } else {
+                                CollectionPlaybackControls(collection: playlist.name) { scopes.results }
+                            }
                         }
-                        CollectionPlaybackControls(collection: playlist.name) { songs }
+                        .listRowSeparator(.hidden)
                     }
-                    .listRowSeparator(.hidden)
-                }
-                NavigationLink {
-                    PlaylistMembership(id: id)
-                } label: {
-                    Label("Manage songs", systemImage: "plus.circle")
-                }
-                if songs.isEmpty {
-                    Text("No songs in this playlist.").foregroundStyle(.secondary)
-                } else {
-                    let move: (IndexSet, Int) -> Void = { library.moveTracks(in: id, fromOffsets: $0, toOffset: $1) }
-                    ForEach(Array(songs.enumerated()), id: \.element.id) { index, track in
-                        SongRow(track: track, playlistID: id) { playback.select(track, from: songs) }
-                            .moveActions(index: index, count: songs.count, move: move)
+                    NavigationLink {
+                        PlaylistMembership(id: id)
+                    } label: {
+                        Label("Manage songs", systemImage: "plus.circle")
                     }
-                    .onMove(perform: move)
+                    if scopes.results.isEmpty {
+                        Text(songs.isEmpty ? "No songs in this playlist." : "No matching songs.").foregroundStyle(
+                            .secondary)
+                    } else if editableOrder {
+                        let move: (IndexSet, Int) -> Void = {
+                            library.moveTracks(in: id, fromOffsets: $0, toOffset: $1)
+                        }
+                        ForEach(Array(songs.enumerated()), id: \.element.id) { index, track in
+                            SongRow(track: track, playlistID: id) { playback.select(track, from: songs) }
+                                .moveActions(index: index, count: songs.count, move: move)
+                        }
+                        .onMove(perform: move)
+                    } else {
+                        ForEach(scopes.results) { track in
+                            SongRow(track: track, playlistID: id) { playback.select(track, from: scopes.results) }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if editableOrder && songs.count > 1 { EditButton() }
+                        PlaylistActions(playlist: playlist) { dismiss() }
+                    }
                 }
             }
-            .listStyle(.plain)
             .navigationTitle(playlist.name)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if songs.count > 1 { EditButton() }
-                    PlaylistActions(playlist: playlist) { dismiss() }
-                }
-            }
         } else {
             ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list")
         }
@@ -215,6 +259,7 @@ private struct PlaylistActions: View {
     let playlist: Playlist
     var didDelete: () -> Void = {}
     @Environment(LibraryStore.self) private var library
+    @State private var moving = false
     @State private var renaming = false
     @State private var deleting = false
     @State private var name = ""
@@ -226,6 +271,7 @@ private struct PlaylistActions: View {
                 Divider()
             }
             PinAction(target: .playlist(playlist.id))
+            if !library.folders.isEmpty { Button("Move to Folder…", systemImage: "folder") { moving = true } }
             Button("Rename Playlist…", systemImage: "pencil") {
                 name = playlist.name
                 renaming = true
@@ -238,6 +284,9 @@ private struct PlaylistActions: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Actions for \(playlist.name)")
+        .sheet(isPresented: $moving) {
+            FolderMovePicker(currentParent: playlist.folderID) { library.movePlaylist(playlist.id, toFolder: $0) }
+        }
         .alert("Rename Playlist", isPresented: $renaming) {
             TextField("Playlist name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -263,57 +312,52 @@ private struct PlaylistMembership: View {
     @Environment(LibraryStore.self) private var library
     @Environment(\.libraryDisplay) private var display
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var query = ""
-
     var body: some View {
-        let songs = SongOrder.title.sorted(library.tracks.filter { query.isEmpty || $0.matches(query) })
         Group {
             if let playlist = library.playlists.first(where: { $0.id == id }) {
                 if library.tracks.isEmpty {
                     ContentUnavailableView(
                         "No music yet", systemImage: "music.note",
                         description: Text("Import music from the Library tab first."))
-                } else if songs.isEmpty {
-                    ContentUnavailableView.search(text: query)
                 } else {
-                    List(songs) { track in
-                        let included = playlist.trackIDs.contains(track.id)
-                        Button {
-                            if included {
-                                library.removeTrack(track.id, from: id)
-                            } else {
-                                library.addTrack(track.id, to: id)
-                            }
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(track.title)
-                                    Text(track.artist)
-                                        .font(
-                                            display.compactRows && !typeSize.isAccessibilitySize
-                                                ? .caption : .subheadline
-                                        )
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(included ? Color.accentColor : Color.secondary)
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                    ScopedTrackSearch(tracks: library.tracks, membership: true) { _, scopes in
+                        let members = Set(playlist.trackIDs)
+                        if scopes.results.isEmpty {
+                            ContentUnavailableView("No matching songs", systemImage: "magnifyingglass")
+                        } else {
+                            List(scopes.results) { track in membershipRow(track, included: members.contains(track.id)) }
+                                .listStyle(.plain)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(included ? "Included" : "Not included")
-                        .accessibilityHint(included ? "Removes from playlist" : "Adds to playlist")
                     }
-                    .listStyle(.plain)
                 }
             } else {
                 ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list")
             }
         }
         .navigationTitle("Manage songs")
-        .searchable(text: $query, prompt: "Filter songs")
+    }
+
+    private func membershipRow(_ track: Track, included: Bool) -> some View {
+        Button {
+            if included { library.removeTrack(track.id, from: id) } else { library.addTrack(track.id, to: id) }
+        } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(track.title)
+                    Text(track.artist)
+                        .font(display.compactRows && !typeSize.isAccessibilitySize ? .caption : .subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: included ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(included ? Color.accentColor : Color.secondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(included ? "Included" : "Not included")
+        .accessibilityHint(included ? "Removes from playlist" : "Adds to playlist")
     }
 }
 

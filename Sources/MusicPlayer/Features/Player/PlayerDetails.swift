@@ -348,7 +348,7 @@ struct SettingsView: View {
                 NavigationLink("Library Storage") { LibraryStorageView() }
                 if library.isRefreshingAlbumTags {
                     ProgressView("Refreshing album details…")
-                } else if library.tracks.contains(where: { $0.albumTags == nil }) {
+                } else if library.tracks.contains(where: { $0.albumTags == nil || $0.descriptiveTags == nil }) {
                     Button("Refresh Album Details") { Task { await library.refreshAlbumTags() } }
                 }
             } header: {

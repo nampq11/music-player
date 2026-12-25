@@ -4,6 +4,7 @@ public struct Playlist: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public fileprivate(set) var name: String
     public fileprivate(set) var trackIDs: [UUID]
+    public internal(set) var folderID: UUID? = nil
 
     func hasValidMembership(in ids: Set<UUID>) -> Bool {
         let members = Set(trackIDs)
@@ -42,7 +43,8 @@ public enum SongOrder: String, Codable, CaseIterable, Sendable {
 /// One durable catalog makes removing a track and all personal references a single index write.
 public struct LibraryCatalog: Codable, Equatable, Sendable {
     public private(set) var tracks: [Track] = []
-    public private(set) var playlists: [Playlist] = []
+    public internal(set) var playlists: [Playlist] = []
+    public internal(set) var folders: [PlaylistFolder] = []
     public private(set) var favoriteIDs: Set<UUID> = []
     public private(set) var history: [PlayEvent] = []
     public private(set) var pins: [LibraryPin] = []
@@ -53,7 +55,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case version, tracks, playlists, favoriteIDs, history, songOrder, pins
+        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,6 +63,13 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             guard try fields.decode(Int.self, forKey: .version) == 1 else { throw CatalogError.unknownVersion }
             tracks = try fields.decode([Track].self, forKey: .tracks)
             playlists = try fields.decode([Playlist].self, forKey: .playlists)
+            if fields.contains(.folders) {
+                let list = try fields.nestedUnkeyedContainer(forKey: .folders)
+                guard let count = list.count, count <= PlaylistFolder.countLimit else {
+                    throw CatalogError.invalidIndex
+                }
+                folders = try fields.decode([PlaylistFolder].self, forKey: .folders)
+            }
             favoriteIDs = try fields.decode(Set<UUID>.self, forKey: .favoriteIDs)
             history = try fields.decode([PlayEvent].self, forKey: .history)
             songOrder = try fields.decodeIfPresent(SongOrder.self, forKey: .songOrder)
@@ -77,6 +86,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
                 Self.isValidName(playlist.name) && playlist.hasValidMembership(in: ids)
             }),
             Set(playlists.map { Self.nameKey($0.name) }).count == playlists.count,
+            PlaylistFolder.isValidHierarchy(folders, playlists: playlists),
             history.count <= Self.historyLimit, Set(history.map(\.id)).count == history.count,
             history.allSatisfy({ ids.contains($0.trackID) && $0.date.timeIntervalSinceReferenceDate.isFinite })
         else { throw CatalogError.invalidIndex }
@@ -111,6 +121,12 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             if let tags = updates[tracks[index].id] { tracks[index].albumTags = tags }
         }
         reconcilePins()
+    }
+
+    public mutating func applyDescriptiveTags(_ updates: [UUID: DescriptiveTags]) {
+        for index in tracks.indices where tracks[index].descriptiveTags == nil {
+            if let tags = updates[tracks[index].id] { tracks[index].descriptiveTags = tags }
+        }
     }
 
     /// Refresh only current, uninspected records; never restore a song deleted during the scan.
@@ -150,9 +166,10 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     public mutating func clearHistory() { history.removeAll() }
 
-    public mutating func createPlaylist(named name: String) throws {
+    public mutating func createPlaylist(named name: String, in folderID: UUID? = nil) throws {
+        try requireFolder(folderID)
         let name = try acceptedName(name, excluding: nil)
-        playlists.append(Playlist(id: UUID(), name: name, trackIDs: []))
+        playlists.append(Playlist(id: UUID(), name: name, trackIDs: [], folderID: folderID))
     }
 
     public mutating func renamePlaylist(_ id: UUID, to name: String) throws {
@@ -185,8 +202,11 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     /// Called only with the validated, remapped contents of a backup preview.
-    mutating func restoreOrganization(playlists: [Playlist], favorites: Set<UUID>, order: SongOrder) {
+    mutating func restoreOrganization(
+        playlists: [Playlist], folders: [PlaylistFolder] = [], favorites: Set<UUID>, order: SongOrder
+    ) {
         self.playlists = playlists
+        self.folders = folders
         favoriteIDs = favorites
         songOrder = order
         reconcilePins()
@@ -249,13 +269,14 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         }
     }
 
-    private func playlistIndex(_ id: UUID) throws -> Int {
+    func playlistIndex(_ id: UUID) throws -> Int {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { throw CatalogError.notFound }
         return i
     }
 
     private static func validTrack(_ track: Track) -> Bool {
-        track.hasOwnedFileName && track.duration.isFinite && track.duration > 0 && track.byteCount >= 0
+        track.hasOwnedFileName && (track.addedAt?.timeIntervalSinceReferenceDate.isFinite ?? true)
+            && track.duration.isFinite && track.duration > 0 && track.byteCount >= 0
             && (track.sampleRate.map { $0.isFinite && $0 > 0 } ?? true) && (track.channels.map { $0 > 0 } ?? true)
             && (track.bitDepth.map { $0 > 0 } ?? true)
             && (track.contentHash.map { hash in

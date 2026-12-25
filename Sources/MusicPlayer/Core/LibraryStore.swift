@@ -20,6 +20,7 @@ final class LibraryStore {
     var checkpointDirectory: URL? { storage?.root }
     var tracks: [Track] { catalog.tracks }
     var playlists: [Playlist] { catalog.playlists }
+    var folders: [PlaylistFolder] { catalog.folders }
     var pins: [LibraryPin] { catalog.pins }
     var favoriteIDs: Set<UUID> { catalog.favoriteIDs }
     var history: [PlayEvent] { catalog.history }
@@ -97,14 +98,19 @@ final class LibraryStore {
 
     func refreshAlbumTags() async {
         guard !isRefreshingAlbumTags, let storage else { return }
-        let missing = tracks.filter { $0.albumTags == nil }
+        let missing = tracks.filter { $0.albumTags == nil || $0.descriptiveTags == nil }
         guard !missing.isEmpty else { return }
         isRefreshingAlbumTags = true
         defer { isRefreshingAlbumTags = false }
         do {
-            let updates = try await AudioImport.refreshAlbumTags(for: missing, storage: storage)
+            let updates = try await AudioImport.refreshLibraryTags(for: missing, storage: storage)
             try Task.checkCancellation()
-            if !updates.isEmpty { try commit { $0.applyAlbumTags(updates) } }
+            if !updates.isEmpty {
+                try commit {
+                    $0.applyAlbumTags(updates.mapValues(\.album))
+                    $0.applyDescriptiveTags(updates.mapValues(\.descriptive))
+                }
+            }
             if updates.count < missing.count {
                 errorMessage = "Some stored files could not be read. Their album details can be refreshed later."
             }
@@ -202,11 +208,25 @@ final class LibraryStore {
         edit { $0.movePins(fromOffsets: offsets, toOffset: destination) }
     }
 
+    func createFolder(named name: String, in parentID: UUID?) {
+        edit { _ = try $0.createFolder(named: name, in: parentID) }
+    }
+    func renameFolder(_ id: UUID, to name: String) { edit { try $0.renameFolder(id, to: name) } }
+    func deleteFolder(_ id: UUID) { edit { try $0.deleteFolder(id) } }
+    func moveFolder(_ id: UUID, into parentID: UUID?) { edit { try $0.moveFolder(id, into: parentID) } }
+    func movePlaylist(_ id: UUID, toFolder parentID: UUID?) { edit { try $0.movePlaylist(id, toFolder: parentID) } }
+    func excludedFolderDestinations(for id: UUID) -> Set<UUID> { catalog.excludedFolderDestinations(for: id) }
+
+    func reorderFolders(in parent: UUID?, fromOffsets offsets: IndexSet, toOffset destination: Int, expected: [UUID]) {
+        guard catalog.folders(in: parent).map(\.id) == expected else { return }
+        edit { $0.reorderFolders(in: parent, fromOffsets: offsets, toOffset: destination) }
+    }
+
     func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }
     @discardableResult
-    func createPlaylist(named name: String) -> UUID? {
+    func createPlaylist(named name: String, in folderID: UUID? = nil) -> UUID? {
         do {
-            try commit { try $0.createPlaylist(named: name) }
+            try commit { try $0.createPlaylist(named: name, in: folderID) }
             return catalog.playlists.last?.id
         } catch {
             errorMessage = error.localizedDescription
