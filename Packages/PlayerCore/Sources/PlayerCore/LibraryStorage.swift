@@ -85,7 +85,9 @@ public struct LibraryStorage: Sendable {
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: staging) }
         let stagedFile = staging.appendingPathComponent("original")
+        try Task.checkCancellation()
         try FileManager.default.copyItem(at: source, to: stagedFile)
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at: stagedFile, to: destination)
         return destination
     }

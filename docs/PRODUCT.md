@@ -8,6 +8,7 @@ A standalone local music player for people who own or are authorized to use thei
 
 - Import from Files without moving, rewriting or transcoding the source. Extract available tags, embedded artwork and factual audio properties. Skip byte-identical duplicates; do not infer duplicates from artist or title. Codec support depends on the file, operating system and decoder.
 - Keep compilation tracks together when an album artist is tagged. Play albums in disc/track order and let older libraries refresh these details without reimporting music.
+- Import multiple files or a selected folder from Files when the provider permits folder selection. Discover nested visible audio files, show progress with cancellation, and report imported, duplicate, unsupported, failed and cancelled items. Previously committed tracks remain available if the batch stops.
 - Browse by song, album or artist; search the local collection and select a sort order. A confirmed removal affects only the app’s copy, including saved references.
 - Play, pause, seek, skip, reorder and remove queue occurrences independently, including multiple occurrences of one song. Shuffle is reversible and ends when the queue is empty; manually reordering a shuffled queue adopts the displayed sequence. Repeat One repeats at end-of-item, not on an explicit Next.
 - Queue a song, album or playlist with Play Next or Play Last in collection order, without interrupting playback. Adding to an empty queue selects its first song paused.

@@ -154,6 +154,7 @@ struct NativeImportCheck {
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
         defer { try? manager.removeItem(at: root) }
+        try await checkBulkImport(root: root.resolvingSymlinksInPath())
         try await checkTaggedImport(storage: storage, root: root)
         let bytes = silentWAV()
         let source = root.appendingPathComponent("Source.wav")
@@ -197,6 +198,121 @@ struct NativeImportCheck {
         print(
             "Passed native import, source properties, content identity, failure cleanup, persistence and removal. No playback."
         )
+    }
+
+    @MainActor
+    private static func checkBulkImport(root: URL) async throws {
+        let manager = FileManager.default
+        let folder = root.appendingPathComponent("Selected folder", isDirectory: true)
+        let album = folder.appendingPathComponent("Album", isDirectory: true)
+        try manager.createDirectory(at: album, withIntermediateDirectories: true)
+        let first = folder.appendingPathComponent("First.wav")
+        let nested = album.appendingPathComponent("Second.wav")
+        let alias = album.appendingPathComponent("Renamed duplicate.wav")
+        let firstBytes = silentWAV(frames: 1_000)
+        let nestedBytes = silentWAV(frames: 2_000)
+        try firstBytes.write(to: first)
+        try firstBytes.write(to: alias)
+        try nestedBytes.write(to: nested)
+        try Data("not audio".utf8).write(to: folder.appendingPathComponent("Notes.txt"))
+        try Data("not a media file".utf8).write(to: folder.appendingPathComponent("Invalid.mp3"))
+        let link = album.appendingPathComponent("Linked.wav")
+        try manager.createSymbolicLink(at: link, withDestinationURL: first)
+
+        let storage = try LibraryStorage(at: root.appendingPathComponent("Batch Library", isDirectory: true))
+        var catalog = LibraryCatalog()
+        func accept(_ track: Track) throws {
+            var updated = catalog
+            try updated.insert(track)
+            try storage.save(updated)
+            catalog = updated
+        }
+        var progress = ImportReport()
+        await AudioImport.runBatch(
+            [folder], storage: storage,
+            accept: { try accept($0) }, update: { progress = $0 })
+        try require(
+            progress.total == 6 && progress.imported == 2 && progress.duplicates == 1
+                && progress.unsupported == 2 && progress.failed == 1 && progress.cancelled == 0,
+            "mixed folder and nested duplicate counts")
+        try require(try storage.load() == catalog && catalog.tracks.count == 2, "batch index persisted")
+        try require(try manager.contentsOfDirectory(atPath: storage.music.path).count == 2, "batch copy cleanup")
+        for track in catalog.tracks {
+            guard let file = storage.readableAudioURL(for: track) else { throw Failure.mismatch("batch copy missing") }
+            let expected = track.byteCount == firstBytes.count ? firstBytes : nestedBytes
+            try require(try Data(contentsOf: file) == expected, "batch audio bytes preserved")
+        }
+
+        // Stop after a new copy is staged but before its acceptance. The actual batch must discard
+        // that candidate, count it and the remaining item as cancelled, and retain both old tracks.
+        let third = root.appendingPathComponent("Third.wav")
+        let fourth = root.appendingPathComponent("Fourth.wav")
+        try silentWAV(frames: 3_000).write(to: third)
+        try silentWAV(frames: 4_000).write(to: fourth)
+        let cancelled = await Task { @MainActor in
+            var report = ImportReport()
+            await AudioImport.runBatch(
+                [third, fourth], storage: storage,
+                accept: { _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    try Task.checkCancellation()
+                }, update: { report = $0 })
+            return report
+        }.value
+        try require(
+            cancelled.total == 2 && cancelled.cancelled == 2 && cancelled.imported == 0,
+            "cancelled batch counts")
+        try require(try storage.load() == catalog, "cancellation keeps committed library")
+        try require(try manager.contentsOfDirectory(atPath: storage.music.path).count == 2, "cancelled copy cleaned up")
+
+        // Cancel after a successful transaction in this batch, not only before its first commit.
+        let stopped = await Task { @MainActor in
+            var report = ImportReport()
+            await AudioImport.runBatch(
+                [third, fourth], storage: storage,
+                accept: { try accept($0) },
+                update: {
+                    report = $0
+                    if report.imported == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+                })
+            return report
+        }.value
+        try require(stopped.imported == 1 && stopped.cancelled == 1, "partial batch counts")
+        try require(try storage.load() == catalog && catalog.tracks.count == 3, "partial batch commit retained")
+
+        // Force an atomic index write to fail (a directory cannot be replaced by this JSON file).
+        // This is deterministic on the CI host without filling its disk or touching an actual library.
+        let originalIndex = try Data(contentsOf: storage.index)
+        let preservedIndex = root.appendingPathComponent("Preserved index")
+        try manager.moveItem(at: storage.index, to: preservedIndex)
+        try manager.createDirectory(at: storage.index, withIntermediateDirectories: false)
+        await AudioImport.runBatch(
+            [fourth], storage: storage,
+            accept: { try accept($0) }, update: { progress = $0 })
+        try require(progress.failed == 1 && progress.imported == 0, "failed transaction counts")
+        try manager.removeItem(at: storage.index)
+        try manager.moveItem(at: preservedIndex, to: storage.index)
+        try require(try Data(contentsOf: storage.index) == originalIndex, "committed catalog bytes preserved")
+        try require(try manager.contentsOfDirectory(atPath: storage.music.path).count == 3, "failed copy cleaned up")
+
+        // Inject a low-storage error at the same real acceptance boundary: the candidate's
+        // newly owned files must still be rolled back, and the report must not claim import.
+        await AudioImport.runBatch(
+            [fourth], storage: storage,
+            accept: { _ in throw CocoaError(.fileWriteOutOfSpace) }, update: { progress = $0 })
+        try require(progress.failed == 1 && progress.imported == 0, "out-of-space failure counts")
+        try require(try manager.contentsOfDirectory(atPath: storage.music.path).count == 3, "out-of-space cleanup")
+        try require(try storage.load() == catalog, "out-of-space keeps committed tracks")
+
+        // Missing selections and originals remain untouched, including links and unsupported items.
+        await AudioImport.runBatch(
+            [root.appendingPathComponent("Missing.wav")], storage: storage,
+            accept: { try accept($0) }, update: { progress = $0 })
+        try require(progress.failed == 1 && progress.total == 1, "unavailable source counted")
+        try require(try Data(contentsOf: first) == firstBytes, "folder source unchanged")
+        try require(try Data(contentsOf: nested) == nestedBytes, "nested source unchanged")
+        try require(try Data(contentsOf: alias) == firstBytes, "duplicate source unchanged")
+        print("Passed nested batch counts, cancellation before commit, failed catalog write and source preservation.")
     }
 
     /// ID3v2.3 tags followed by eight MPEG-1 Layer III frames with no coded audio samples.

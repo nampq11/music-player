@@ -4,12 +4,12 @@ An offline iPhone player for audio files you own or have permission to use. Buil
 
 ## Listen
 
-1. Open **Library → Import music**, choose one or more files in Files and allow any file provider to finish downloading its local copy. After import, that provider and network are not required for playback.
+1. Open **Library → Import music**, choose audio files or a folder in Files (where the provider permits it) and allow the provider to finish preparing its local copies. The import report shows discovery and counts as the batch progresses; use **Cancel import** to stop while retaining completed imports. Reopen the report from the progress icon beside the mini player. After import, that provider and network are not required for playback.
 2. Browse Songs, Albums or Artists, or use the dedicated Search tab to find tracks, albums and artists. Tap a song to play its collection. Open a song’s actions to favorite it, queue it, add it to a playlist, or remove the app’s copy. Removing the app’s copy never removes the original in Files.
    Choose **Play Next** or **Play Last** in the song, album or playlist actions menu to queue one or more songs in the displayed collection order. Queueing does not start or interrupt playback. An empty queue selects its first song paused.
 3. Tap the mini player for Now Playing, output routing, shuffle/repeat, sleep timer and the queue sheet. Open the Now Playing options menu for Audio Information. The Library options menu opens Settings, which also provides the timer, queue, audio information and history clearing. The queue reopens paused at the saved position, never playing unexpectedly.
 
-Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M4A) depend on the **actual container and decoder**, not the extension. AIFF and CAF are also admitted when readable. Unplayable and protected assets are rejected. Identical file bytes are treated as duplicates; different encodings of the same song are not. Only extracted cover thumbnails are resized.
+Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M4A) depend on the **actual container and decoder**, not the extension. AIFF and CAF are also admitted when readable. Unplayable and protected assets are rejected. Identical file bytes are treated as duplicates; different encodings of the same song are not. Only extracted cover thumbnails are resized. Folder discovery skips hidden items and packages, refuses symbolic links, and inspects at most 25,000 entries per batch; select smaller folders if that limit is reached. Unknown items after an interrupted scan are not counted. Cancellation waits for an in-flight Files provider request or system copy to finish when it cannot be interrupted safely.
 
 Use **Play All** for the displayed order or **Shuffle All** to start a shuffled collection. The controls also work inside an album, artist, playlist or Favorites. Under **Your playlists**, they play your playlists in order and keep a song each time a playlist contains it. Neither control edits a playlist.
 
@@ -84,6 +84,7 @@ Portable tests cover catalog migration, original-byte copying, validation, playl
 Before shipping on the target phone:
 
 - [ ] Install, launch, import authorized examples of each codec/container, including a malformed file, renamed duplicate and artwork. Cancel a Files selection; verify previous music is still available.
+- [ ] Select a local folder and, where supported, a Files-provider folder with nested audio files, renamed duplicates, unsupported files and an unavailable item. Confirm progress and final counts, cancel during discovery and during import, and check committed tracks and source bytes remain intact. Retry after a provider or storage failure; verify playback remains responsive throughout.
 - [ ] Disable network; play, pause, resume, seek and advance. Compare source and stored file digests for an authorized test import. Read source properties and active session rate separately.
 - [ ] With VoiceOver on, check the collection-specific Play All and Shuffle All labels, focus order, light/dark appearance and largest text size. Start a tagged multi-disc compilation and a playlist; verify the first song, shuffle/unshuffle, return from background, and paused restoration. Empty collections have no playback controls.
 - [ ] Create/edit a playlist, favorite a song, review history, reorder a repeated song in the queue, exercise all repeat/shuffle states and timer expiry. Remove the current track and reopen the app; verify paused restoration and intact originals.

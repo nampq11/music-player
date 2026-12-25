@@ -7,7 +7,10 @@ import PlayerCore
 final class LibraryStore {
     private var catalog = LibraryCatalog()
     private let storage: LibraryStorage?
-    private(set) var isImporting = false
+    private var importTask: Task<Void, Never>?
+    private(set) var importReport: ImportReport?
+    private(set) var isCancellingImport = false
+    var isImporting: Bool { importTask != nil }
     private(set) var isRefreshingAlbumTags = false
     var errorMessage: String?
 
@@ -51,45 +54,59 @@ final class LibraryStore {
         return storage?.artworkURL(for: track.id)
     }
 
-    func importFiles(_ urls: [URL]) async {
-        guard !isImporting else { return }
+    func importFiles(_ urls: [URL]) {
+        guard !isImporting, !urls.isEmpty else { return }
         guard let storage else {
             errorMessage = "Library storage is unavailable."
             return
         }
-        isImporting = true
-        defer { isImporting = false }
-        var failures: [String] = []
-        for source in urls {
-            do {
-                try Task.checkCancellation()
-                let candidate = try await AudioImport.prepare(source, storage: storage)
-                do {
-                    // Earlier app versions have no digest. Compare only same-size legacy files off the UI actor.
-                    let legacy = tracks.filter { $0.contentHash == nil && $0.byteCount == candidate.byteCount }
-                    let duplicate = await Task.detached(priority: .utility) {
-                        guard let file = storage.audioURL(for: candidate) else { return nil as UUID? }
-                        return legacy.first { track in
-                            guard let old = storage.readableAudioURL(for: track) else { return false }
-                            return FileManager.default.contentsEqual(atPath: old.path, andPath: file.path)
-                        }?.id
-                    }.value
-                    if let duplicate, tracks.contains(where: { $0.id == duplicate }) {
-                        throw CatalogError.duplicateTrack
-                    }
-                    try Task.checkCancellation()
-                    try commit { try $0.insert(candidate) }
-                } catch {
-                    try? storage.discard(candidate)
-                    throw error
-                }
-            } catch is CancellationError {
-                break
-            } catch {
-                failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
-            }
+        importReport = ImportReport()
+        importTask = Task { await performImport(urls, storage: storage) }
+    }
+
+    func cancelImport() {
+        guard let importTask else { return }
+        isCancellingImport = true
+        importTask.cancel()
+    }
+
+    func dismissImportReport() {
+        if !isImporting { importReport = nil }
+    }
+
+    private func performImport(_ urls: [URL], storage: LibraryStorage) async {
+        defer {
+            importTask = nil
+            isCancellingImport = false
         }
-        if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+        await AudioImport.runBatch(
+            urls, storage: storage,
+            accept: { track in try await commitImportedTrack(track, storage: storage) },
+            update: { importReport = $0 })
+    }
+
+    private func commitImportedTrack(_ candidate: Track, storage: LibraryStorage) async throws {
+        // Earlier app versions have no digest. Compare only same-size legacy files off the UI actor.
+        let legacy = tracks.filter { $0.contentHash == nil && $0.byteCount == candidate.byteCount }
+        let duplicate = try await Self.matchingLegacyTrack(for: candidate, among: legacy, storage: storage)
+        try Task.checkCancellation()
+        if let duplicate, tracks.contains(where: { $0.id == duplicate }) {
+            throw CatalogError.duplicateTrack
+        }
+        try commit { try $0.insert(candidate) }
+    }
+
+    @concurrent
+    private static func matchingLegacyTrack(for candidate: Track, among legacy: [Track], storage: LibraryStorage)
+        async throws -> UUID?
+    {
+        guard let file = storage.audioURL(for: candidate) else { return nil }
+        for track in legacy {
+            try Task.checkCancellation()
+            guard let old = storage.readableAudioURL(for: track) else { continue }
+            if FileManager.default.contentsEqual(atPath: old.path, andPath: file.path) { return track.id }
+        }
+        return nil
     }
 
     func refreshAlbumTags() async {

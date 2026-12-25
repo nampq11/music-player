@@ -290,3 +290,67 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     #expect(restored.queue.currentEntryID == queue.currentEntryID && restored.queue.current?.albumTags == tags)
     #expect(restored.position == 3 && !restored.requiresSnapshot)
 }
+
+@Test func folderDiscoveryKeepsOnlySupportedRegularFilesAndNeverFollowsLinks() throws {
+    let files = FileManager.default
+    let temporary = files.temporaryDirectory.standardizedFileURL.appendingPathComponent(
+        UUID().uuidString, isDirectory: true)
+    let root = temporary.appendingPathComponent("Selected", isDirectory: true)
+    let nested = root.appendingPathComponent("Album", isDirectory: true)
+    let other = temporary.appendingPathComponent("Outside", isDirectory: true)
+    try files.createDirectory(at: nested, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: temporary) }
+    try files.createDirectory(at: other, withIntermediateDirectories: true)
+    let song = root.appendingPathComponent("First.wav")
+    let second = nested.appendingPathComponent("Second.FLAC")
+    let outside = other.appendingPathComponent("Private.wav")
+    for file in [song, second, outside, root.appendingPathComponent("Readme.txt")] {
+        try Data([0, 0]).write(to: file)
+    }
+    try files.createSymbolicLink(at: root.appendingPathComponent("Link.wav"), withDestinationURL: outside)
+    try files.createSymbolicLink(at: root.appendingPathComponent("Link"), withDestinationURL: other)
+
+    var selection = ImportSelection()
+    selection.scan(root)
+    selection.scan(song)
+    #expect(selection.total == 6)
+    #expect(selection.unsupported == 1 && selection.failed == 2)
+    #expect(selection.files.count == 3)
+    #expect(Set(selection.files.map(\.url.lastPathComponent)) == ["First.wav", "Second.FLAC"])
+    for file in selection.files { try file.validateFile(at: file.url) }
+
+    let selected = try #require(selection.files.first { $0.url.lastPathComponent == "Second.FLAC" })
+    #expect(throws: CatalogError.invalidIndex) { try selected.validateFile(at: outside) }
+    let viaLink = URL(fileURLWithPath: root.path + "/Link/../Outside/Private.wav")
+    #expect(throws: CatalogError.invalidIndex) { try selected.validateFile(at: viaLink) }
+    try files.removeItem(at: nested)
+    try files.createSymbolicLink(at: nested, withDestinationURL: other)
+    // The same path could now name a regular file outside the selected folder.
+    #expect(throws: CatalogError.invalidIndex) {
+        try selected.validateFile(at: nested.appendingPathComponent("Private.wav"))
+    }
+    #expect(try Data(contentsOf: outside) == Data([0, 0]))
+
+    var invalid = ImportSelection()
+    invalid.scan(root.appendingPathComponent("Link"))
+    invalid.scan(root.appendingPathComponent("Missing"))
+    #expect(invalid.failed == 2 && invalid.files.isEmpty)
+}
+
+@Test func folderScanReportsItsBoundInsteadOfClaimingTheWholeTreeWasRead() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.standardizedFileURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: root) }
+    for index in 1...4 {
+        try Data([0]).write(to: root.appendingPathComponent("Sample-\(index).wav"))
+    }
+    var selection = ImportSelection(limit: 3)
+    selection.scan(root)
+    #expect(selection.limitReached && selection.files.count == 2 && selection.total == 2)
+    selection.scan(root.appendingPathComponent("Sample-4.wav"))
+    #expect(selection.files.count == 2)
+    var empty = ImportSelection()
+    empty.scan(root.appendingPathComponent("Missing"))
+    #expect(empty.failed == 1)
+}
