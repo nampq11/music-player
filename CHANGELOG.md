@@ -21,7 +21,7 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Refine the native Library, Playlists, Search, Mini Player, Now Playing, Queue, and Track Info screens. Add device-local library display controls for artwork, duration, compact rows and the initial browse view; preserve saved organization, playback and queue behavior. Apple build/simulator and device verification remain outstanding. ([#59](https://github.com/nampq11/music-player/pull/59))
+- Refine the native Library, Playlists, Search, Mini Player, Now Playing, Queue, and Track Info screens. Add device-local library display controls for artwork, duration, compact rows and the initial browse view; preserve saved organization, playback and queue behavior. Physical-device verification remains outstanding. ([#59](https://github.com/nampq11/music-player/pull/59))
 
 - Order albums by disc and track for supported ID3 and iTunes tags, group compilations by album artist when available, and use a consistent fallback for missing tags. Older libraries can refresh uninspected album details without reimporting or rewriting audio. ([#5](https://github.com/nampq11/music-player/issues/5))
 
