@@ -4,23 +4,47 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel stale PR revisions, never an earlier main build after a docs-only merge.
+  group: verify-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      portable: ${{ steps.changes.outputs.portable }}
+      ios: ${{ steps.changes.outputs.ios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine affected CI jobs
+        id: changes
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci_scope.py
+      - run: python3 -m unittest discover -s scripts -p test_ci_scope.py
+      - run: python3 scripts/check_source.py
+
   portable:
+    needs: scope
+    if: needs.scope.outputs.portable != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 scripts/check_source.py
       - name: Check Swift formatting
         run: |
           git ls-files -z '*.swift' | docker run --rm -i --network none \
@@ -50,7 +74,9 @@ jobs:
             swift test --package-path Packages/PlayerCore --scratch-path /tmp/core-build
 
   ios:
-    # Queue the scarce Apple runner while portable checks execute independently.
+    needs: scope
+    if: needs.scope.outputs.ios != 'false'
+    # After scope, queue the Apple runner independently of portable checks.
     # Standard runner with Apple's iOS 27 SDK; no IDE, project or signing account.
     runs-on: xcode-27
     env:
