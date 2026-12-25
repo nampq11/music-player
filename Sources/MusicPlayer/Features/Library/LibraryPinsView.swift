@@ -71,8 +71,10 @@ struct LibraryPinsStrip: View {
     let manage: () -> Void
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var expanded = true
     @ScaledMetric(relativeTo: .body) private var tileWidth: CGFloat = 168
+    @ScaledMetric(relativeTo: .body) private var tileHeight: CGFloat = 52
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -102,6 +104,9 @@ struct LibraryPinsStrip: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                 }
+                // A horizontal scroll view otherwise takes the remaining vertical proposal
+                // and competes with the library list. Reserve a compact, text-scaled row.
+                .frame(height: typeSize.isAccessibilitySize ? tileHeight * 2 : tileHeight)
                 .scrollIndicators(.hidden)
             }
         }
