@@ -16,6 +16,10 @@ A single-user, offline iOS app. The Files picker and the on-disk catalog/checkpo
 
 - Storage management never traverses an unknown directory or follows a symbolic link. It reports recognized file lengths without loading audio. Confirmed removal commits the selection against the current catalog before unlinking UUID-owned regular paths; directory and file type checks also apply to cleanup after partial failures. Unindexed files are reported but never deleted by storage management.
 
+## Files backup boundary
+
+The chosen backup URL is security-scoped and coordinated for a bounded regular-file read only. Both the selection and coordinated file reject symlinks. The versioned format contains no file paths or extraction operations. Reject unsupported versions, unexpected fields, duplicate or conflicting IDs/digests/names, invalid names or references, checksum mismatch and incomplete or ambiguous audio matches. The outer file is limited to 12 MiB, its decoded manifest to 8 MiB, with at most 50,000 songs and 10,000 playlists. Confirming a still-current preview can write only the ordinary atomic catalog; it never installs or deletes media or restores arbitrary defaults. SHA-256 detects corruption, not authorship. The unencrypted export discloses library metadata to the Files destination the user chooses, not to an app-operated service.
+
 ## Residual risks and distribution
 
 Malformed media still passes through OS parsers. Available storage, Files-provider behavior, OS media support, audio routes, interruptions and harsh process termination must be tested on the physical device. There is no quota or garbage collector for unindexed files; a large import or full disk can fail. A compromised OS is outside the boundary.

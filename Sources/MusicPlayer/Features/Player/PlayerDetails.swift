@@ -238,6 +238,9 @@ struct SettingsView: View {
                     "Music is copied from Files without re-encoding. The player does not require an account or a streaming service."
                 )
             }
+            Section {
+                NavigationLink("Library Backup") { LibraryBackupView() }
+            }
             Section("Listening history") {
                 Button("Clear Playback History…", role: .destructive) { confirmingClear = true }
                     .disabled(library.history.isEmpty)

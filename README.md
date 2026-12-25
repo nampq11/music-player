@@ -17,6 +17,14 @@ For music imported by earlier versions, open **Library → Settings → Refresh 
 
 Open **Library → Settings → Library Storage** to see the logical sizes of recognized library files. Use **Edit** to select multiple songs, then confirm **Remove Selected**. Only the app’s selected copies and saved references are removed; Files originals are unaffected. Unindexed UUID-named files are listed separately and never automatically cleaned.
 
+## Back up and recover a library
+
+1. In **Library → Settings → Library Backup**, choose **Export Backup** and save the JSON file in Files. Choose **On My iPhone** for a device-local copy, or a location you control that will survive removing the app or losing the phone. Keep a separate copy of your authorized original audio.
+2. On a fresh installation, import the **exact original files** first. Filenames may change; the encoded bytes must match. Then choose **Choose Backup to Restore**. The preview lists missing originals. If an unreadable song is still indexed, export your current organization before removing that broken app entry and reimporting the original. Removing it also removes its local history and references. Nothing changes during the preview.
+3. Check the preview, then choose **Replace Library Organization** to replace all current playlists, favorites and the song sort. This is replacement, not merge: export the current organization first if you may want it back. Any intervening library change requires a fresh preview.
+
+The backup contains song IDs, byte counts, SHA-256 fingerprints, titles, artists and albums, plus ordered playlists and membership, favorites, and the library sort. Song labels help identify missing originals; the reimported files supply their own tags. It contains **no audio, artwork, lyrics, history, playback queue/position, timer, or audio-output preferences**. It is not encrypted. Files providers may sync a destination you choose; the app itself does not upload the backup.
+
 ## Ubuntu 24.04: build and deploy
 
 The app targets iOS 18 or later, with iPhone 15 on iOS 27 as the acceptance device. Use Swift 6.4, xtool 1.26.0 and the matching iOS SDK. The SDK is a build input; the IDE and xcodebuild are not used.
@@ -87,6 +95,7 @@ Before shipping on the target phone:
 
 - [ ] Install, launch, import authorized examples of each codec/container, including a malformed file, renamed duplicate and artwork. Cancel a Files selection; verify previous music is still available.
 - [ ] Select a local folder and, where supported, a Files-provider folder with nested audio files, renamed duplicates, unsupported files and an unavailable item. Confirm progress and final counts, cancel during discovery and during import, and check committed tracks and source bytes remain intact. Retry after a provider or storage failure; verify playback remains responsive throughout.
+- [ ] With authorized originals held separately, export to Files and cancel one restore. Test upgrade and reinstall: reimport originals with new filenames, check the missing-file preview, explicitly confirm replacement, and verify playlist order, favorites, sort and unchanged audio bytes. Keep the backup outside the app’s container.
 - [ ] Disable network; play, pause, resume, seek and advance. Compare source and stored file digests for an authorized test import. Read source properties and active session rate separately.
 - [ ] With VoiceOver on, check the collection-specific Play All and Shuffle All labels, focus order, light/dark appearance and largest text size. Start a tagged multi-disc compilation and a playlist; verify the first song, shuffle/unshuffle, return from background, and paused restoration. Empty collections have no playback controls.
 - [ ] Create/edit a playlist, favorite a song, review history, reorder a repeated song in the queue, exercise all repeat/shuffle states and timer expiry. Remove the current track and reopen the app; verify paused restoration and intact originals.

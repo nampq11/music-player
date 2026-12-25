@@ -253,7 +253,7 @@ enum AudioImport {
         return String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
     }
 
-    private static func fingerprint(_ url: URL) throws -> (String, Int64) {
+    static func fingerprint(_ url: URL) throws -> (String, Int64) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = SHA256()

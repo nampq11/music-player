@@ -190,6 +190,29 @@ final class LibraryStore {
     func recordPlay(_ trackID: UUID) { edit { $0.recordPlay(trackID) } }
     func clearHistory() { edit { $0.clearHistory() } }
 
+    var songOrder: SongOrder {
+        // The previous app stored this preference in UserDefaults; do not reset it on upgrade.
+        catalog.songOrder ?? UserDefaults.standard.string(forKey: "librarySongOrder").flatMap(SongOrder.init(rawValue:))
+            ?? .title
+    }
+
+    func setSongOrder(_ order: SongOrder) { edit { $0.songOrder = order } }
+
+    func exportBackup() async throws -> Data {
+        guard let storage else { throw CatalogError.invalidIndex }
+        return try await BackupFiles.export(catalog: catalog, order: songOrder, storage: storage)
+    }
+
+    func previewBackup(at url: URL) async throws -> LibraryBackup.Preview {
+        guard let storage else { throw CatalogError.invalidIndex }
+        return try await BackupFiles.preview(url, catalog: catalog, storage: storage)
+    }
+
+    func restore(_ preview: LibraryBackup.Preview) throws {
+        guard let storage else { throw CatalogError.invalidIndex }
+        catalog = try preview.restore(replacing: catalog, in: storage)
+    }
+
     private func edit(_ change: (inout LibraryCatalog) throws -> Void) {
         do { try commit(change) } catch { errorMessage = error.localizedDescription }
     }

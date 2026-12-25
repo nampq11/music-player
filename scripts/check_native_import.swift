@@ -15,6 +15,63 @@ struct NativeImportCheck {
         if !condition { throw Failure.mismatch(description) }
     }
 
+    /// Reimport identical silent bytes into a fresh sandbox; nothing is played or copied from a real library.
+    private static func checkLibraryBackup(track: Track, original: URL, storage: LibraryStorage, root: URL) async throws
+    {
+        var source = LibraryCatalog()
+        try source.insert(track)
+        try source.createPlaylist(named: "Offline")
+        try source.addTrack(track.id, to: source.playlists[0].id)
+        try source.toggleFavorite(track.id)
+        let exported = try await BackupFiles.export(catalog: source, order: .artist, storage: storage)
+        let file = root.appendingPathComponent("Backup.json")
+        try exported.write(to: file)
+        let replacement = try LibraryStorage(at: root.appendingPathComponent("Reinstall"))
+        let newTrack = try await AudioImport.prepare(original, storage: replacement)
+        var target = LibraryCatalog()
+        try target.insert(newTrack)
+        try replacement.save(target)
+        let preview = try await BackupFiles.preview(file, catalog: target, storage: replacement)
+        try require(preview.missing.isEmpty && newTrack.id != track.id, "verified bytes remap new identity")
+        let restored = try preview.restore(replacing: target, in: replacement)
+        try require(
+            restored.tracks == [newTrack] && restored.playlists[0].trackIDs == [newTrack.id]
+                && restored.favoriteIDs == [newTrack.id] && restored.songOrder == .artist,
+            "native backup restores organization only")
+        try require(try replacement.load() == restored, "restored organization persisted")
+        guard let owned = replacement.readableAudioURL(for: newTrack) else { throw Failure.mismatch("stored song") }
+        try require(try Data(contentsOf: original) == Data(contentsOf: owned), "backup restore did not rewrite audio")
+        let alias = root.appendingPathComponent("Backup-link.json")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: file)
+        do {
+            _ = try await BackupFiles.preview(alias, catalog: restored, storage: replacement)
+            throw Failure.mismatch("backup link was accepted")
+        } catch BackupError.invalid {}
+        guard var envelope = try JSONSerialization.jsonObject(with: exported) as? [String: Any],
+            let encoded = envelope["manifest"] as? String, var payload = Data(base64Encoded: encoded)
+        else { throw Failure.mismatch("encoded backup") }
+        payload.append(0x20)  // Valid trailing JSON whitespace, but not the originally sealed bytes.
+        envelope["manifest"] = payload.base64EncodedString()
+        let damaged = root.appendingPathComponent("Damaged-backup.json")
+        try JSONSerialization.data(withJSONObject: envelope).write(to: damaged)
+        do {
+            _ = try await BackupFiles.preview(damaged, catalog: restored, storage: replacement)
+            throw Failure.mismatch("changed manifest was accepted")
+        } catch BackupError.checksum {}
+        // Keep size and name identical; the actual stored bytes rather than the saved digest must be verified.
+        var modified = try Data(contentsOf: owned)
+        modified[0] ^= 1
+        try modified.write(to: owned)
+        do {
+            _ = try await BackupFiles.preview(file, catalog: restored, storage: replacement)
+            throw Failure.mismatch("modified app-owned audio was matched")
+        } catch BackupError.conflictingIdentity {}
+        try replacement.discard(newTrack)
+        let missing = try await BackupFiles.preview(file, catalog: restored, storage: replacement)
+        try require(missing.missing.map(\.id) == [track.id], "missing app-owned file prevents restore")
+        print("Passed metadata-only native backup, content-verified reinstall restore and missing-file preview.")
+    }
+
     private static func silentWAV(frames: Int = 4_410) -> Data {
         var bytes = Data()
         func tag(_ name: String) { bytes.append(contentsOf: name.utf8) }
@@ -172,6 +229,7 @@ struct NativeImportCheck {
         var catalog = try storage.load()
         try catalog.insert(track)
         try storage.save(catalog)
+        try await checkLibraryBackup(track: track, original: source, storage: storage, root: root)
         let alias = root.appendingPathComponent("A different title.wav")
         try bytes.write(to: alias)
         let duplicate = try await AudioImport.prepare(alias, storage: storage)
