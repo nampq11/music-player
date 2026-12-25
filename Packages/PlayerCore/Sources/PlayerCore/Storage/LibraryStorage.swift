@@ -1,5 +1,11 @@
 import Foundation
 
+#if os(Linux)
+    import Glibc
+#else
+    import Darwin
+#endif
+
 /// All persistent paths are derived from the sandbox root and identifiers allocated by the app.
 public struct LibraryStorage: Sendable {
     public let root: URL
@@ -7,6 +13,21 @@ public struct LibraryStorage: Sendable {
     public var artwork: URL { root.appendingPathComponent("Artwork", isDirectory: true) }
     private let catalogStore: SQLiteCatalog
     public var index: URL { catalogStore.index }
+
+    /// Resolve only a trusted, system-provided existing directory, before deriving any owned child paths.
+    /// Foundation may strip Darwin's /private prefix, reintroducing the /var symlink for SQLite NOFOLLOW.
+    public static func canonicalSystemDirectory(_ base: URL) throws -> URL {
+        guard base.isFileURL else { throw CatalogError.invalidIndex }
+        let resolved = base.withUnsafeFileSystemRepresentation { path -> UnsafeMutablePointer<CChar>? in
+            guard let path else { return nil }
+            return realpath(path, nil)
+        }
+        guard let resolved else { throw CatalogError.storageUnavailable }
+        defer { free(resolved) }
+        let canonical = URL(fileURLWithFileSystemRepresentation: resolved, isDirectory: true, relativeTo: nil)
+        try requireDirectory(canonical)
+        return canonical
+    }
 
     public init(at root: URL) throws {
         guard root.isFileURL else { throw CatalogError.invalidIndex }

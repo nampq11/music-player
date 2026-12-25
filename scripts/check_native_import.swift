@@ -296,13 +296,30 @@ struct NativeImportCheck {
         print("Created a synthetic preview library with a paused queue; no audio played.")
     }
 
+    /// Exercise the actual Apple SQLite VFS with its no-follow flag before the larger importer fixture.
+    /// Report only numeric result codes, not database paths or diagnostics containing local data.
+    private static func checkNativeSQLitePath(_ root: URL) throws {
+        let probe = root.appendingPathComponent("PathProbe.sqlite3")
+        var connection: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
+        let status = probe.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return SQLITE_CANTOPEN }
+            return sqlite3_open_v2(path, &connection, flags, nil)
+        }
+        let extended = connection.map { sqlite3_extended_errcode($0) } ?? status
+        if let connection { sqlite3_close(connection) }
+        try require(status == SQLITE_OK, "native no-follow SQLite create failed: \(status)/\(extended)")
+        try FileManager.default.removeItem(at: probe)
+        FileHandle.standardError.write(Data("Native smoke: canonical SQLite path passed\n".utf8))
+    }
+
     static func main() async throws {
         let arguments = CommandLine.arguments
         if arguments.count == 4, arguments[1] == "--preview-library" {
             try await checkArtwork(at: URL(fileURLWithPath: arguments[3]))
             // The CI-owned temporary parent may use Darwin's /var alias.
             let requested = URL(fileURLWithPath: arguments[2], isDirectory: true)
-            let parent = requested.deletingLastPathComponent().resolvingSymlinksInPath()
+            let parent = try LibraryStorage.canonicalSystemDirectory(requested.deletingLastPathComponent())
             try makePreviewLibrary(
                 at: parent.appendingPathComponent(requested.lastPathComponent, isDirectory: true),
                 thumbnail: URL(fileURLWithPath: arguments[3]))
@@ -310,11 +327,16 @@ struct NativeImportCheck {
         }
         try require(arguments.count == 1, "unexpected arguments")
         let manager = FileManager.default
-        let root = manager.temporaryDirectory.resolvingSymlinksInPath()
+        let root = try LibraryStorage.canonicalSystemDirectory(manager.temporaryDirectory)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: root) }
+        try checkNativeSQLitePath(root)
+        FileHandle.standardError.write(Data("Native smoke: initialize owned catalog\n".utf8))
+        let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
+        FileHandle.standardError.write(Data("Native smoke: batch import\n".utf8))
         try await checkBulkImport(root: root)
+        FileHandle.standardError.write(Data("Native smoke: local lyrics and tags\n".utf8))
         try await checkLocalLyrics(storage: storage, root: root)
         try await checkTaggedImport(storage: storage, root: root)
         let bytes = silentWAV()
