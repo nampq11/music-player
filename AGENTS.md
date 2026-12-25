@@ -18,7 +18,9 @@
 
 ## Verification
 
-- Start code review when the independent `portable` CI job passes; do not wait for the Apple runner to review code. Before merging, require both `portable` and `ios` checks to pass for the exact revision. A pending, canceled or skipped check is not a successful merge gate.
+- Follow the path-based CI policy in [README.md](README.md#verification-and-release-gate). Before merging, require `scope` and every selected job (`portable`, `ios`) to pass for the exact revision. Only jobs intentionally skipped by a successful `scope` are acceptable. Review code when its portable checks pass; do not wait for the Apple runner to start review.
+- Run the static checks for every change; apply Swift formatting, lint, unit tests, iOS builds and device checks below only where relevant to the selected scope or release. Documentation and repository metadata do not require Swift builds. Manual CI dispatch runs both jobs.
+- Keep the path allowlist in `scripts/ci_scope.py` and its regression tests aligned with package targets, resource references and CI dependencies. Unknown paths and CI/build logic changes require full verification.
 - Stage new Swift files, then format before committing: `git ls-files -z '*.swift' | xargs -0 -r swift format -i`.
 - Require clean formatting: `git ls-files -z '*.swift' | xargs -0 -r swift format lint --strict`.
 - Run `swiftlint lint --strict --no-cache` with SwiftLint 0.65.1; see [tool setup](README.md#swift-code-quality). Do not introduce broad rule suppressions or behavior-changing automatic fixes.
