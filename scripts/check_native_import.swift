@@ -338,22 +338,25 @@ struct NativeImportCheck {
         try silentWAV(frames: 600).write(to: resources.appendingPathComponent("Inside.wav"))
 
         let expectedNames = ["First.wav", "Invalid.mp3", "Renamed duplicate.wav", "Second.wav"]
-        func discoverySummary(_ selection: ImportSelection) -> String {
+        func discoveryMismatch(_ selection: ImportSelection) -> String? {
             let names = selection.files.map(\.url.lastPathComponent).sorted()
+            if selection.total == 6 && names == expectedNames && selection.unsupported == 1
+                && selection.failed == 1 && !selection.limitReached
+            {
+                return nil
+            }
             return
                 "total=\(selection.total) candidates=\(names) unsupported=\(selection.unsupported) failed=\(selection.failed) limited=\(selection.limitReached)"
         }
-        func correctDiscovery(_ selection: ImportSelection) -> Bool {
-            selection.total == 6 && selection.files.map(\.url.lastPathComponent).sorted() == expectedNames
-                && selection.unsupported == 1 && selection.failed == 1 && !selection.limitReached
-        }
         var direct = ImportSelection()
         direct.scan(folder)
-        try require(correctDiscovery(direct), "direct folder discovery: \(discoverySummary(direct))")
+        if let mismatch = discoveryMismatch(direct) {
+            throw Failure.mismatch("direct folder discovery: \(mismatch)")
+        }
         let coordinated = await AudioImport.discover([folder])
-        if !correctDiscovery(coordinated) {
+        if let mismatch = discoveryMismatch(coordinated) {
             throw Failure.mismatch(
-                "coordinated folder discovery: \(discoverySummary(coordinated)); \(coordinatorProbe(folder, metadataOnly: true))"
+                "coordinated folder discovery: \(mismatch); \(coordinatorProbe(folder, metadataOnly: true))"
             )
         }
         for source in coordinated.files {
@@ -377,13 +380,11 @@ struct NativeImportCheck {
         if let alternatePath {
             let alternate = URL(fileURLWithPath: alternatePath, isDirectory: true)
             let alternateFile = alternate.appendingPathComponent("First.wav")
-            let source = ImportSource(alternateFile, folder: folder)
-            do {
-                try source.validateFile(at: alternateFile)
-                try ImportSource(first, folder: alternate).validateFile(at: first)
-            } catch {
-                throw Failure.mismatch(
-                    "equivalent temporary-folder path: \(errorType(error)); \(validationProbe(source))")
+            for source in [ImportSource(alternateFile, folder: folder), ImportSource(first, folder: alternate)] {
+                do { try source.validateFile(at: source.url) } catch {
+                    throw Failure.mismatch(
+                        "equivalent temporary-folder path: \(errorType(error)); \(validationProbe(source))")
+                }
             }
         }
 
@@ -496,6 +497,14 @@ struct NativeImportCheck {
         return "\(failure.domain):\(failure.code)"
     }
 
+    private static func pathAgreement(_ lhs: URL, _ rhs: URL) -> String {
+        [
+            "samePath=\(lhs.path == rhs.path)",
+            "sameStandardizedPath=\(lhs.standardizedFileURL.path == rhs.standardizedFileURL.path)",
+            "sameResolvedPath=\(lhs.resolvingSymlinksInPath().path == rhs.resolvingSymlinksInPath().path)",
+        ].joined(separator: ",")
+    }
+
     private static func validationProbe(_ source: ImportSource) -> String {
         guard let folder = source.folder else { return "folder absent" }
         let path = source.url.pathComponents
@@ -515,8 +524,13 @@ struct NativeImportCheck {
         let relativeCount = max(1, normalized.count - normalizedRoot.count)
         var rawAncestor = source.url.absoluteURL
         for _ in 0..<relativeCount { rawAncestor.deleteLastPathComponent() }
-        return
-            "rawDepth=\(path.count)/\(prefix.count),common=\(common),normalizedDepth=\(normalized.count)/\(normalizedRoot.count),normalizedPrefix=\(normalized.starts(with: normalizedRoot)),ancestorStandardizedEqual=\(rawAncestor.standardizedFileURL.path == folder.standardizedFileURL.path),ancestorResolvedEqual=\(rawAncestor.resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path),safe=\(ImportSource.hasSafePath(source.url))/\(ImportSource.hasSafePath(folder)),file[\(flags(source.url))],folder[\(flags(folder))],ancestor[\(flags(rawAncestor))]"
+        return [
+            "rawDepth=\(path.count)/\(prefix.count),common=\(common)",
+            "normalizedDepth=\(normalized.count)/\(normalizedRoot.count),normalizedPrefix=\(normalized.starts(with: normalizedRoot))",
+            "ancestorAgreement[\(pathAgreement(rawAncestor, folder))]",
+            "safe=\(ImportSource.hasSafePath(source.url))/\(ImportSource.hasSafePath(folder))",
+            "file[\(flags(source.url))],folder[\(flags(folder))],ancestor[\(flags(rawAncestor))]",
+        ].joined(separator: ",")
     }
 
     private static func coordinatorProbe(_ url: URL, metadataOnly: Bool, source: ImportSource? = nil) -> String {
@@ -525,8 +539,7 @@ struct NativeImportCheck {
         NSFileCoordinator().coordinate(
             readingItemAt: url, options: metadataOnly ? .immediatelyAvailableMetadataOnly : [], error: &coordinatorError
         ) { readable in
-            outcome =
-                "callback samePath=\(readable.path == url.path) sameStandardizedPath=\(readable.standardizedFileURL.path == url.standardizedFileURL.path) sameResolvedPath=\(readable.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path)"
+            outcome = "callback \(pathAgreement(readable, url))"
             if let source {
                 do {
                     try source.validateFile(at: readable)
