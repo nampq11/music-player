@@ -9,6 +9,8 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- View embedded track credits, edit and reset local descriptive metadata, and restore edits through metadata backup v4; original media and playback identities stay unchanged. ([#46](https://github.com/nampq11/music-player/issues/46))
+
 - Import local M3U/M3U8 and pathless playlist JSON with a match preview, explicit corrections and repeated entries; export playlist JSON or M3U8 beside a verified user-selected media layout without copying audio. ([#54](https://github.com/nampq11/music-player/issues/54))
 
 - Track Info distinguishes source encoding, resolution and estimated bitrate from the active route, negotiated session rate/channels and app ReplayGain attenuation. ([#34](https://github.com/nampq11/music-player/issues/34))

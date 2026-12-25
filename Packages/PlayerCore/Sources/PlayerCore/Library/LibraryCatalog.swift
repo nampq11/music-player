@@ -10,12 +10,13 @@ public struct PlayEvent: Identifiable, Codable, Equatable, Sendable {
 
 public enum CatalogError: LocalizedError, Equatable {
     case invalidIndex, unknownVersion, invalidName, duplicateName, duplicateTrack, notFound
-    case previousLibrary, storageBusy, storageUnavailable, staleStorage
+    case previousLibrary, storageBusy, storageUnavailable, staleStorage, invalidMetadata
 
     public var errorDescription: String? {
         switch self {
         case .invalidIndex: "The library contains invalid or conflicting records. The index was not changed."
         case .unknownVersion: "This library was saved by an unsupported version. The index was not changed."
+        case .invalidMetadata: "Enter valid descriptive metadata within the field limits."
         case .invalidName: "Enter a playlist name of 1 to 100 characters."
         case .duplicateName: "A playlist with this name already exists."
         case .duplicateTrack: "This file is already in the library."
@@ -183,8 +184,40 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     public mutating func applyDescriptiveTags(_ updates: [UUID: DescriptiveTags]) {
-        for index in tracks.indices where tracks[index].descriptiveTags == nil {
-            if let tags = updates[tracks[index].id] { tracks[index].descriptiveTags = tags }
+        for index in tracks.indices {
+            guard let tags = updates[tracks[index].id] else { continue }
+            tracks[index].descriptiveTags = tracks[index].descriptiveTags?.fillingMissing(from: tags) ?? tags
+        }
+    }
+
+    /// Keep imported values independent of user edits. A completed scan never replaces an existing credit.
+    public mutating func applyCredits(_ updates: [UUID: MetadataValues]) {
+        for index in tracks.indices {
+            if let values = updates[tracks[index].id], values.containsOnlyCredits {
+                tracks[index].credits = tracks[index].credits?.fillingMissing(from: values) ?? values
+            }
+        }
+    }
+
+    public mutating func setMetadataOverrides(_ values: MetadataValues?, for id: UUID) throws {
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { throw CatalogError.notFound }
+        tracks[index].metadataOverrides = values?.isEmpty == false ? values : nil
+        reconcilePins()
+    }
+
+    /// Backup matching proved one-to-one content identity. The subsequent organization restore reconciles pins.
+    mutating func restoreTrackMetadata(
+        _ metadata: [UUID: (overrides: MetadataValues?, tags: DescriptiveTags?, credits: MetadataValues?)]
+    ) {
+        for index in tracks.indices {
+            guard let values = metadata[tracks[index].id] else { continue }
+            tracks[index].metadataOverrides = values.overrides
+            if let credits = values.credits {
+                tracks[index].credits = tracks[index].credits?.fillingMissing(from: credits) ?? credits
+            }
+            if let tags = values.tags {
+                tracks[index].descriptiveTags = tracks[index].descriptiveTags?.fillingMissing(from: tags) ?? tags
+            }
         }
     }
 
@@ -392,7 +425,8 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     private static func validTrack(_ track: Track) -> Bool {
-        track.hasOwnedFileName && (track.addedAt?.timeIntervalSinceReferenceDate.isFinite ?? true)
+        track.hasOwnedFileName && (track.credits?.containsOnlyCredits ?? true)
+            && (track.addedAt?.timeIntervalSinceReferenceDate.isFinite ?? true)
             && track.duration.isFinite && track.duration > 0 && track.byteCount >= 0
             && (track.sampleRate.map { $0.isFinite && $0 > 0 } ?? true) && (track.channels.map { $0 > 0 } ?? true)
             && (track.bitDepth.map { $0 > 0 } ?? true)

@@ -667,6 +667,7 @@ struct NativeImportCheck {
         for (frame, text) in [
             ("TALB", "Two Discs"), ("TPE1", "Guest"), ("TPE2", "Collection"),
             ("TCON", "Jazz"), ("TRCK", "03/12"), ("TPOS", "2/2"),
+            ("TCOM", "Fixture composer"), ("TEXT", "Fixture lyricist"), ("TBPM", "123"), ("TKEY", "Am"),
             ("TXXX", "REPLAYGAIN_TRACK_GAIN\0-6.0 dB"),
             ("TXXX", "REPLAYGAIN_TRACK_PEAK\u{0}1.05"),
         ] {
@@ -689,6 +690,11 @@ struct NativeImportCheck {
         try require(imported.albumTags == expected, "ID3 album artist, disc and track")
         try require(
             imported.genre == "Jazz" && imported.releaseYear == nil && imported.addedAt != nil, "local search metadata")
+        try require(
+            imported.credits?[.composer] == "Fixture composer"
+                && imported.credits?[.songwriter] == "Fixture lyricist"
+                && imported.credits?[.bpm] == "123" && imported.credits?[.musicalKey] == "Am",
+            "explicit embedded ID3 credits and tempo")
         let expectedGain = ReplayGainTags(trackGain: -6, trackPeak: 1.05)
         try require(imported.replayGain == expectedGain, "ID3 ReplayGain metadata")
         try FileManager.default.removeItem(at: source)  // Refresh must need only the app-owned copy.
@@ -733,8 +739,12 @@ struct NativeImportCheck {
         released.identifier = .iTunesMetadataReleaseDate
         released.dataType = kCMMetadataBaseDataType_UTF8 as String
         released.value = "2020-05-12" as NSString
+        let composer = AVMutableMetadataItem()
+        composer.identifier = .iTunesMetadataComposer
+        composer.dataType = kCMMetadataBaseDataType_UTF8 as String
+        composer.value = "M4A composer" as NSString
         session.metadata = [
-            released, artist, number(.iTunesMetadataTrackNumber, [0, 0, 0, 3, 0, 12, 0, 0]),
+            released, artist, composer, number(.iTunesMetadataTrackNumber, [0, 0, 0, 3, 0, 12, 0, 0]),
             number(.iTunesMetadataDiscNumber, [0, 0, 0, 2, 0, 2]),
         ]
         try await session.export(to: file, as: .m4a)
@@ -742,6 +752,7 @@ struct NativeImportCheck {
         try require(imported.albumTags == AlbumTags(artist: "Collection", disc: 2, track: 3), "M4A album tags")
         try require(
             imported.releaseYear == 2020 && imported.genre == nil, "actual iTunes release tag and missing genre")
+        try require(imported.credits?[.composer] == "M4A composer", "actual iTunes composer tag")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("M4A copy") }
         try require(try Data(contentsOf: copy) == Data(contentsOf: file), "import must not re-encode M4A")
         try storage.discard(imported)

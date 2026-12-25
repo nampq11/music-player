@@ -85,9 +85,11 @@ struct SettingsView: View {
                 NavigationLink("Library Storage") { LibraryStorageView() }
                 NavigationLink("Skipped Songs") { SkippedSongsView() }
                 if library.isRefreshingAlbumTags {
-                    ProgressView("Refreshing album details…")
-                } else if library.tracks.contains(where: { $0.albumTags == nil || $0.descriptiveTags == nil }) {
-                    Button("Refresh Album Details") { Task { await library.refreshAlbumTags() } }
+                    ProgressView("Refreshing track details…")
+                } else if library.tracks.contains(where: {
+                    $0.albumTags == nil || $0.descriptiveTags == nil || $0.credits == nil
+                }) {
+                    Button("Refresh Track Details") { Task { await library.refreshAlbumTags() } }
                 }
             } header: {
                 Text("Local library")

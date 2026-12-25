@@ -216,3 +216,53 @@ import Testing
     _ = try SQLiteConnection(at: destination.appendingPathComponent(name), creating: true)
     #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent(name).path))
 }
+
+@Test func sqliteV1UpgradePreservesOwnedIdentityAndOriginalTags() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = try LibraryStorage(at: root)
+    let track = catalogTrack("Original", hash: String(repeating: "c", count: 64))
+    var catalog = try storage.load()
+    try catalog.insert(track)
+    try catalog.toggleFavorite(track.id)
+    try storage.save(catalog)
+    do {
+        let db = try SQLiteConnection(at: storage.index)
+        try db.transaction {
+            try db.execute("ALTER TABLE tracks DROP COLUMN credits")
+            try db.execute("ALTER TABLE tracks DROP COLUMN metadata_overrides")
+            try db.execute("PRAGMA user_version = 1")
+        }
+    }
+    let upgraded = try LibraryStorage(at: root)
+    #expect(try upgraded.load() == catalog)
+    let db = try SQLiteConnection(at: upgraded.index)
+    #expect(try db.query("PRAGMA user_version") { try $0.int(0) } == [2])
+    var edited = catalog
+    try edited.setMetadataOverrides(MetadataValues([.title: "Edited", .genre: "Jazz"]), for: track.id)
+    edited.applyCredits([track.id: try MetadataValues([.composer: "Original composer"])])
+    try upgraded.save(edited, replacing: catalog)
+    let roundTrip = try LibraryStorage(at: root).load()
+    #expect(roundTrip == edited)
+    let restored = try #require(roundTrip.tracks.first)
+    #expect(restored.title == "Edited" && restored.importedTitle == "Original")
+    #expect(restored.contentHash == track.contentHash && restored.fileName == track.fileName)
+    #expect(restored.metadataValue(for: .composer) == "Original composer")
+}
+
+@Test func failedSchemaUpgradeRollsBackAddedColumnsAndVersion() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = try LibraryStorage(at: root)
+    let db = try SQLiteConnection(at: storage.index)
+    try db.transaction {
+        try db.execute("ALTER TABLE tracks DROP COLUMN credits")
+        try db.execute("PRAGMA user_version = 1")
+    }
+    // The second ALTER fails because the corrupt v1 fixture already contains metadata_overrides.
+    #expect(throws: CatalogError.invalidIndex) { try storage.load() }
+    #expect(try db.query("PRAGMA user_version") { try $0.int(0) } == [1])
+    let columns = try db.query("PRAGMA table_info(tracks)") { try $0.text(1) }
+    #expect(!columns.contains("credits"))
+    #expect(columns.contains("metadata_overrides"))
+}

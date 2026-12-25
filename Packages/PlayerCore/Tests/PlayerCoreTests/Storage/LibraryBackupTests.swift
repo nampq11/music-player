@@ -71,7 +71,7 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     _ = try reading()  // Slashes in titles and artists are ordinary text, not paths.
     #expect(throws: BackupError.checksum) { try reading(digest: String(repeating: "b", count: 64)) }
     #expect(throws: BackupError.checksum) { try reading(digest: "bad-digest") }
-    for version in [0, 4] {
+    for version in [0, 5] {
         let unknown = try JSONEncoder().encode(["version": version])
         #expect(throws: BackupError.version) { try LibraryBackup(reading: unknown) { _ in backupChecksum } }
     }
@@ -241,12 +241,16 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
         let backup = try LibraryBackup(catalog: catalog, songOrder: .album, fingerprint: recordedDigest)
         let data = try backup.encoded { _ in backupChecksum }
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(json["version"] as? Int == 3)
+        #expect(json["version"] as? Int == 4)
         // Build the actual historical wire format, not a v3 manifest with a relabeled envelope.
         let encoded = try #require(json["manifest"] as? String)
         let bytes = try #require(Data(base64Encoded: encoded))
         var manifest = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         if version == 1 { manifest.removeValue(forKey: "folders") }
+        // The historical song records did not contain descriptive metadata or overrides.
+        manifest["songs"] = (manifest["songs"] as? [[String: Any]])?.map { song in
+            song.filter { !["descriptiveTags", "credits", "metadataOverrides"].contains($0.key) }
+        }
         manifest["playlists"] = catalog.playlists.map { list -> [String: Any] in
             var result: [String: Any] = [
                 "id": list.id.uuidString, "name": list.name, "trackIDs": list.trackIDs.map(\.uuidString),
@@ -327,7 +331,11 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     let entries = source.playlists[0].entries
     let backup = try LibraryBackup(catalog: source, songOrder: .title, fingerprint: recordedDigest)
     let encoded = try backup.encoded { _ in backupChecksum }
-    let decoded = try LibraryBackup(reading: encoded) { _ in backupChecksum }
+    var legacyEnvelope = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    legacyEnvelope["version"] = 3
+    let decoded = try LibraryBackup(reading: JSONSerialization.data(withJSONObject: legacyEnvelope)) { _ in
+        backupChecksum
+    }
     var fresh = LibraryCatalog()
     try fresh.insert(newTrack)
     let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -356,5 +364,87 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
         let data = try JSONSerialization.data(withJSONObject: envelope)
         #expect(throws: BackupError.invalid) { try LibraryBackup(reading: data) { _ in backupChecksum } }
         #expect(try storage.load() == result)
+    }
+}
+
+@Test func backupV4RestoresOverridesOnlyToVerifiedMatchesAndPreservesImportedValues() throws {
+    let digest = String(repeating: "a", count: 64)
+    let original = catalogTrack("Original", hash: digest)
+    var source = LibraryCatalog()
+    try source.insert(original)
+    try source.setMetadataOverrides(
+        MetadataValues([.title: "Edited title", .composer: "Correction"]), for: original.id)
+    source.applyCredits([original.id: try MetadataValues([.composer: "Imported composer", .label: "Label"])])
+    source.applyDescriptiveTags([original.id: DescriptiveTags(genre: "Jazz", releaseYear: 2024)])
+    let backup = try LibraryBackup(catalog: source, songOrder: .title, fingerprint: recordedDigest)
+    let encoded = try backup.encoded { _ in backupChecksum }
+    let decoded = try LibraryBackup(reading: encoded) { _ in backupChecksum }
+    let reimport = catalogTrack("Fresh original", hash: digest)
+    let unrelated = catalogTrack("Unrelated", hash: String(repeating: "b", count: 64))
+    var target = LibraryCatalog()
+    try target.insert(reimport)
+    try target.insert(unrelated)
+    try target.setMetadataOverrides(MetadataValues([.title: "Unrelated edit"]), for: unrelated.id)
+    target.applyCredits([reimport.id: try MetadataValues([.composer: "Fresh import composer"])])
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = try LibraryStorage(at: root)
+    try storage.save(target)
+    let preview = try decoded.preview(in: target, fingerprint: recordedDigest)
+    #expect(preview.restoresTrackMetadata)
+    let restored = try preview.restore(replacing: target, in: storage)
+    let track = try #require(restored.tracks.first)
+    #expect(track.id == reimport.id && track.contentHash == digest && track.fileName == reimport.fileName)
+    #expect(track.title == "Edited title" && track.importedTitle == "Fresh original")
+    #expect(track.metadataValue(for: .composer) == "Correction")
+    #expect(track.importedValue(for: .composer) == "Fresh import composer")
+    #expect(track.metadataValue(for: .label) == "Label")
+    #expect(track.genre == "Jazz" && track.releaseYear == 2024)
+    #expect(restored.tracks.last?.title == "Unrelated edit")
+    #expect(try storage.load() == restored)
+
+    // A historical backup cannot express overrides and must not reset existing edits.
+    var envelope = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    let base64 = try #require(envelope["manifest"] as? String)
+    let payload = try #require(Data(base64Encoded: base64))
+    var manifest = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+    let songs = try #require(manifest["songs"] as? [[String: Any]])
+    manifest["songs"] = songs.map {
+        $0.filter { !["descriptiveTags", "credits", "metadataOverrides"].contains($0.key) }
+    }
+    envelope["version"] = 3
+    envelope["manifest"] = try JSONSerialization.data(withJSONObject: manifest).base64EncodedString()
+    let old = try LibraryBackup(reading: JSONSerialization.data(withJSONObject: envelope)) { _ in backupChecksum }
+    let oldPreview = try old.preview(in: restored, fingerprint: recordedDigest)
+    #expect(!oldPreview.restoresTrackMetadata)
+    #expect(try oldPreview.restore(replacing: restored, in: storage).tracks == restored.tracks)
+}
+
+@Test func invalidV4MetadataCannotGrantPathOrIdentityAuthority() throws {
+    let id = UUID().uuidString
+    let song: [String: Any] = [
+        "id": id, "title": "Title", "artist": "Artist", "album": "Album",
+        "byteCount": 4, "sha256": String(repeating: "a", count: 64),
+    ]
+    for fields: [String: Any] in [
+        ["metadataOverrides": ["fileName": "../other.wav"]],
+        ["metadataOverrides": ["releaseYear": "202x"]],
+        ["metadataOverrides": ["bpm": "NaN"]],
+        ["credits": ["title": "Not a credit"]],
+        ["credits": ["composer": String(repeating: "a", count: 4097)]],
+        ["descriptiveTags": ["genre": "Jazz", "path": "/not-owned"]],
+        ["descriptiveTags": ["releaseYear": 0]],
+    ] {
+        let record = song.merging(fields) { _, new in new }
+        let manifest: [String: Any] = [
+            "songs": [record], "playlists": [], "folders": [], "favorites": [], "songOrder": "Title",
+        ]
+        let bytes = try JSONSerialization.data(withJSONObject: manifest)
+        let envelope: [String: Any] = [
+            "version": 4, "sha256": backupChecksum, "manifest": bytes.base64EncodedString(),
+        ]
+        #expect(throws: BackupError.invalid) {
+            try LibraryBackup(reading: JSONSerialization.data(withJSONObject: envelope)) { _ in backupChecksum }
+        }
     }
 }

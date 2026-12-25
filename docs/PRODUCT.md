@@ -11,6 +11,7 @@ Fermata is music-first: no promotional feed, video or decorative content that co
 ## Product contract
 
 - Import from Files without moving, rewriting or transcoding the source. Extract available tags, embedded artwork and factual audio properties. Skip byte-identical duplicates; do not infer duplicates from artist or title. Codec support depends on the file, operating system and decoder.
+- View local Track Details and credits, separate from technical Audio Information. Edit descriptive values or reset to the original library value; refreshing missing embedded tags never overwrites an edit. Unknown credits remain unknown and original encoded files and queue identity are unchanged.
 - Keep compilation tracks together when an album artist is tagged. Play albums in disc/track order and let older libraries refresh these details without reimporting music.
 - Import multiple files or a selected folder from Files when the provider permits folder selection. Discover nested visible audio files, show progress with cancellation, and report imported, duplicate, unsupported, failed and cancelled items. Previously committed tracks remain available if the batch stops.
 - Pin songs, albums, artists, playlists, Favorites and Recently Played in Library. Pins are ordered local shortcuts, separate from Favorites and playback; a collection opens without starting playback, and a song's explicit Play action starts only that song.

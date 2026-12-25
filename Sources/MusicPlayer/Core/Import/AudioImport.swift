@@ -175,7 +175,7 @@ enum AudioImport {
                     channels: channelCount > 0 ? channelCount : nil, bitDepth: bits > 0 ? bits : nil,
                     estimatedBitrate: estimatedBitrate.map { Double($0) },
                     contentHash: digest, artworkAvailable: artwork, albumTags: tags?.album, replayGain: replayGain,
-                    descriptiveTags: tags?.descriptive, addedAt: Date())
+                    descriptiveTags: tags?.descriptive, addedAt: Date(), credits: tags?.credits)
             } catch {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.removeItem(at: artworkURL)
@@ -273,6 +273,7 @@ enum AudioImport {
     struct LibraryTags: Sendable {
         let album: AlbumTags
         let descriptive: DescriptiveTags
+        let credits: MetadataValues
     }
 
     static func readLibraryTags(in asset: AVURLAsset) async throws -> LibraryTags {
@@ -283,8 +284,39 @@ enum AudioImport {
         let year = await descriptiveValue(
             in: items, ids: [.iTunesMetadataReleaseDate, .id3MetadataReleaseTime],
             parse: DescriptiveTags.year(from:))
+        let credits = try await readCredits(in: items)
         return await LibraryTags(
-            album: albumTags(in: items), descriptive: DescriptiveTags(genre: genre, releaseYear: year))
+            album: albumTags(in: items), descriptive: DescriptiveTags(genre: genre, releaseYear: year),
+            credits: credits)
+    }
+
+    static func readCredits(in items: [AVMetadataItem]) async throws -> MetadataValues {
+        let identifiers: [(MetadataField, [AVMetadataIdentifier])] = [
+            (.composer, [.iTunesMetadataComposer, .id3MetadataComposer]),
+            (.songwriter, [.id3MetadataLyricist]),
+            (.performer, [.iTunesMetadataPerformer, .id3MetadataLeadPerformer]),
+            (.producer, [.iTunesMetadataProducer, .quickTimeMetadataProducer]),
+            (.label, [.iTunesMetadataRecordCompany, AVMetadataIdentifier(rawValue: "id3/TPUB")]),
+            (.copyright, [.iTunesMetadataCopyright, .id3MetadataCopyright, .commonIdentifierCopyrights]),
+            (.bpm, [.iTunesMetadataBeatsPerMin, .id3MetadataBeatsPerMinute]),
+            (.musicalKey, [.id3MetadataInitialKey]),
+        ]
+        var values: [MetadataField: String] = [:]
+        for (field, ids) in identifiers {
+            lookup: for id in ids {
+                for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: id) {
+                    var raw = try? await item.load(.stringValue)
+                    if raw == nil, field == .bpm {
+                        raw = try? await item.load(.numberValue)?.stringValue
+                    }
+                    if let raw, let value = field.normalized(raw) {
+                        values[field] = value
+                        break lookup
+                    }
+                }
+            }
+        }
+        return try MetadataValues(values)
     }
 
     private static func descriptiveValue<Value>(

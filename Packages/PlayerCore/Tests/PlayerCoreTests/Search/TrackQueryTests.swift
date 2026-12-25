@@ -158,3 +158,47 @@ private func sample(
     searches.clear()
     #expect(searches.terms.isEmpty)
 }
+
+@Test func overridesChangeSearchAndGroupingWithoutChangingImportedIdentity() throws {
+    let original = sample("Before", genre: "Jazz", year: 2020)
+    var catalog = LibraryCatalog()
+    try catalog.insert(original)
+    try catalog.setMetadataOverrides(
+        MetadataValues([.title: "After", .artist: "Edited artist", .genre: "Rock", .releaseYear: "2024"]),
+        for: original.id)
+    catalog.applyCredits([original.id: try MetadataValues([.composer: "First composer", .bpm: "115.5"])])
+    catalog.applyCredits([original.id: try MetadataValues([.composer: "Other", .producer: "New producer"])])
+    catalog.applyDescriptiveTags([original.id: DescriptiveTags(genre: "Other", releaseYear: 2022)])
+    let edited = try #require(catalog.tracks.first)
+    #expect(edited.importedTitle == "Before" && edited.title == "After")
+    #expect(edited.artist == "Edited artist" && edited.genre == "Rock" && edited.releaseYear == 2024)
+    #expect(edited.metadataValue(for: .composer) == "First composer")
+    #expect(edited.metadataValue(for: .producer) == "New producer")
+    #expect(edited.metadataValue(for: .bpm) == "115.5")
+    #expect(
+        edited.id == original.id && edited.fileName == original.fileName && edited.contentHash == original.contentHash)
+    #expect(try TrackQuery(text: "After").results(in: catalog.tracks) == [edited])
+    var queue = PlaybackQueue()
+    queue.startCollection([original, original], shuffled: false)
+    queue.selectEntry(queue.entries[1].id)
+    let ids = queue.entries.map(\.id)
+    let selection = queue.currentEntryID
+    queue.reconcile(with: catalog.tracks)
+    #expect(queue.entries.map(\.id) == ids && queue.currentEntryID == selection && queue.current == edited)
+    #expect(try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(edited)) == edited)
+    try catalog.setMetadataOverrides(nil, for: original.id)
+    let reset = try #require(catalog.tracks.first)
+    #expect(reset.title == "Before" && reset.genre == "Jazz" && reset.releaseYear == 2020)
+    #expect(reset.metadataValue(for: .composer) == "First composer")
+}
+
+@Test func metadataRejectsUnboundedOrInvalidValuesAndUnknownWireKeys() throws {
+    for (field, raw): (MetadataField, String) in [
+        (.title, " "), (.producer, "Line\nBreak"), (.composer, String(repeating: "a", count: 4097)),
+        (.bpm, "NaN"), (.bpm, "1001"), (.bpm, "1e2"), (.releaseYear, "2020-01"), (.genre, "(56)"),
+    ] {
+        #expect(throws: CatalogError.invalidMetadata) { try MetadataValues([field: raw]) }
+    }
+    let raw = Data(#"{"id":"unsafe"}"#.utf8)
+    #expect(throws: CatalogError.invalidMetadata) { try JSONDecoder().decode(MetadataValues.self, from: raw) }
+}

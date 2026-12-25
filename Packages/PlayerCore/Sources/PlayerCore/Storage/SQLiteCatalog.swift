@@ -7,7 +7,7 @@ final class SQLiteCatalog: @unchecked Sendable {
     private let lock = NSLock()
     private var revision: Int64?
     private static let applicationID: Int64 = 0x4652_4D54  // FRMT
-    private static let schemaVersion: Int64 = 1
+    private static let schemaVersion: Int64 = 2
 
     init(root: URL) throws {
         self.root = root
@@ -128,7 +128,21 @@ final class SQLiteCatalog: @unchecked Sendable {
         guard try database.query("PRAGMA application_id", read: { try $0.integer(0) }) == [Self.applicationID],
             try database.query("PRAGMA journal_mode", read: { try $0.text(0) }) == ["delete"]
         else { throw CatalogError.invalidIndex }
-        guard try database.query("PRAGMA user_version", read: { try $0.integer(0) }) == [Self.schemaVersion] else {
+        let version = try database.query("PRAGMA user_version", read: { try $0.integer(0) })
+        if version == [1] {
+            try database.transaction {
+                // Recheck after acquiring the write lock, in case another opener already upgraded.
+                let current = try database.query("PRAGMA user_version", read: { try $0.integer(0) })
+                if current == [Self.schemaVersion] { return }
+                guard current == [1] else { throw CatalogError.unknownVersion }
+                try verifyIntegrity(database)
+                try database.execute("ALTER TABLE tracks ADD COLUMN credits BLOB")
+                try database.execute("ALTER TABLE tracks ADD COLUMN metadata_overrides BLOB")
+                try database.execute("PRAGMA user_version = \(Self.schemaVersion)")
+                // Validate the upgraded typed records before committing the schema change.
+                _ = try SQLiteCatalogRows.load(database, settings: SQLiteCatalogRows.settings(database))
+            }
+        } else if version != [Self.schemaVersion] {
             throw CatalogError.unknownVersion
         }
         return database
@@ -153,7 +167,7 @@ enum SQLiteCatalogSchema {
             byte_count INTEGER NOT NULL CHECK(byte_count >= 0), sample_rate REAL, codec TEXT,
             channels INTEGER, bit_depth INTEGER, estimated_bitrate REAL, content_hash TEXT,
             artwork_available INTEGER CHECK(artwork_available IN (0, 1)),
-            album_tags BLOB, replay_gain BLOB, descriptive_tags BLOB, added_at REAL
+            album_tags BLOB, replay_gain BLOB, descriptive_tags BLOB, added_at REAL, credits BLOB, metadata_overrides BLOB
         )
         """,
         "CREATE INDEX tracks_position ON tracks(position)",

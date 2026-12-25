@@ -26,7 +26,7 @@ struct LibraryBackupView: View {
                 Text("Library organization")
             } footer: {
                 Text(
-                    "Saves song metadata, playlists and folders in saved order, favorites and library sort. Audio, covers, lyrics and history are not included. Keep your original audio separately and save the unencrypted backup somewhere private."
+                    "Saves song metadata and overrides, playlists and folders in saved order, favorites and library sort. Audio, covers, lyrics and history are not included. Keep your original audio separately and save the unencrypted backup somewhere private."
                 )
             }
             .disabled(work != nil)
@@ -46,14 +46,24 @@ struct LibraryBackupView: View {
                     LabeledContent("Playlist folders", value: "\(preview.folderCount)")
                     LabeledContent("Favorites", value: "\(preview.favoriteCount)")
                     LabeledContent("Library sort", value: preview.songOrder.rawValue)
+                    if preview.restoresTrackMetadata {
+                        LabeledContent("Track metadata", value: "Restore local edits")
+                    }
                 }
                 if preview.missing.isEmpty {
                     Section {
                         Button("Replace Library Organization…", role: .destructive) { confirming = true }
                     } footer: {
-                        Text(
-                            "Replaces all current playlists, folders, favorites and library sort, including entries not in this backup. Songs, playback settings and listening history stay on this device."
-                        )
+                        VStack(alignment: .leading) {
+                            Text(
+                                "Replaces all current playlists, folders, favorites and library sort, including entries not in this backup. Songs, playback settings and listening history stay on this device."
+                            )
+                            if preview.restoresTrackMetadata {
+                                Text(
+                                    "Also replaces local metadata overrides on matched songs and fills missing imported tags."
+                                )
+                            }
+                        }
                     }
                 } else {
                     Section {
@@ -92,7 +102,7 @@ struct LibraryBackupView: View {
             }
         }
         .confirmationDialog(
-            "Replace playlists, folders, favorites and library sort?", isPresented: $confirming,
+            "Restore library organization?", isPresented: $confirming,
             titleVisibility: .visible
         ) {
             Button("Replace Organization", role: .destructive) {
