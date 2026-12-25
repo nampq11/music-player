@@ -45,13 +45,16 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public private(set) var playlists: [Playlist] = []
     public private(set) var favoriteIDs: Set<UUID> = []
     public private(set) var history: [PlayEvent] = []
+    public private(set) var pins: [LibraryPin] = []
     public var songOrder: SongOrder?
     public static let historyLimit = 500
     private let version = 1
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case version, tracks, playlists, favoriteIDs, history, songOrder }
+    private enum CodingKeys: String, CodingKey {
+        case version, tracks, playlists, favoriteIDs, history, songOrder, pins
+    }
 
     public init(from decoder: Decoder) throws {
         if let fields = try? decoder.container(keyedBy: CodingKeys.self) {
@@ -61,6 +64,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             favoriteIDs = try fields.decode(Set<UUID>.self, forKey: .favoriteIDs)
             history = try fields.decode([PlayEvent].self, forKey: .history)
             songOrder = try fields.decodeIfPresent(SongOrder.self, forKey: .songOrder)
+            pins = try fields.decodeIfPresent([LibraryPin].self, forKey: .pins) ?? []
         } else {
             tracks = try decoder.singleValueContainer().decode([Track].self).map(\.migratedFromLegacyArray)
         }
@@ -76,6 +80,13 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
             history.count <= Self.historyLimit, Set(history.map(\.id)).count == history.count,
             history.allSatisfy({ ids.contains($0.trackID) && $0.date.timeIntervalSinceReferenceDate.isFinite })
         else { throw CatalogError.invalidIndex }
+        if !pins.isEmpty {
+            let index = PinIndex(tracks: tracks, playlists: playlists)
+            let identities = pins.compactMap { index.identity($0.target) }
+            guard Set(pins.map(\.id)).count == pins.count,
+                identities.count == pins.count, Set(identities).count == pins.count
+            else { throw CatalogError.invalidIndex }
+        }
     }
 
     public var recentlyPlayed: [Track] {
@@ -99,6 +110,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         for index in tracks.indices where tracks[index].albumTags == nil {
             if let tags = updates[tracks[index].id] { tracks[index].albumTags = tags }
         }
+        reconcilePins()
     }
 
     /// Refresh only current, uninspected records; never restore a song deleted during the scan.
@@ -121,6 +133,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         favoriteIDs.subtract(removedIDs)
         history.removeAll { removedIDs.contains($0.trackID) }
         for index in playlists.indices { playlists[index].trackIDs.removeAll { removedIDs.contains($0) } }
+        reconcilePins(removed: removed)
         return removed
     }
 
@@ -150,6 +163,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public mutating func deletePlaylist(_ id: UUID) throws {
         let i = try playlistIndex(id)
         playlists.remove(at: i)
+        pins.removeAll { $0.target == .playlist(id) }
     }
 
     public mutating func addTrack(_ trackID: UUID, to playlistID: UUID) throws {
@@ -175,6 +189,64 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         self.playlists = playlists
         favoriteIDs = favorites
         songOrder = order
+        reconcilePins()
+    }
+
+    public func isPinned(_ target: LibraryPinTarget) -> Bool {
+        switch target {
+        case .song, .playlist, .favorites, .recent:
+            return pins.contains { $0.target == target }
+        case .album, .artist:
+            guard !pins.isEmpty else { return false }
+            let index = PinIndex(tracks: tracks, playlists: playlists)
+            guard let identity = index.identity(target) else { return false }
+            return pins.contains { index.identity($0.target) == identity }
+        }
+    }
+
+    public mutating func setPinned(_ pinned: Bool, target: LibraryPinTarget) throws {
+        let index = PinIndex(tracks: tracks, playlists: playlists)
+        guard let identity = index.identity(target) else { throw CatalogError.notFound }
+        if let existing = pins.firstIndex(where: { index.identity($0.target) == identity }) {
+            if !pinned { pins.remove(at: existing) }
+        } else if pinned {
+            pins.append(LibraryPin(id: UUID(), target: target))
+        }
+    }
+
+    public mutating func removePin(_ id: UUID) {
+        pins.removeAll { $0.id == id }
+    }
+
+    public mutating func movePins(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        pins = pins.moved(fromOffsets: offsets, toOffset: destination)
+    }
+
+    private mutating func reconcilePins(removed: [Track] = []) {
+        guard !pins.isEmpty else { return }
+        let index = PinIndex(tracks: tracks, playlists: playlists)
+        let former = Dictionary(uniqueKeysWithValues: removed.map { ($0.id, $0) })
+        let albums = former.isEmpty ? [:] : Dictionary(tracks.lazy.map { (AlbumKey($0), $0.id) }) { first, _ in first }
+        let artists = former.isEmpty ? [:] : Dictionary(tracks.lazy.map { ($0.artist, $0.id) }) { first, _ in first }
+        var seen = Set<PinIdentity>()
+        pins = pins.compactMap { pin in
+            var updated = pin
+            // If an anchor disappears, retain the same pin ID/order when its collection survives.
+            switch pin.target {
+            case .album(let id):
+                if let old = former[id], let replacement = albums[AlbumKey(old)] {
+                    updated.target = .album(replacement)
+                }
+            case .artist(let id):
+                if let old = former[id], let replacement = artists[old.artist] {
+                    updated.target = .artist(replacement)
+                }
+            default: break
+            }
+            // A metadata refresh can merge groups; the earliest pin keeps its position.
+            guard let identity = index.identity(updated.target), seen.insert(identity).inserted else { return nil }
+            return updated
+        }
     }
 
     private func playlistIndex(_ id: UUID) throws -> Int {
