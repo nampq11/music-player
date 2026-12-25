@@ -2,12 +2,6 @@ import Foundation
 import PlayerCore
 import SwiftUI
 
-private enum LibrarySection: String, CaseIterable {
-    case songs = "Songs"
-    case albums = "Albums"
-    case artists = "Artists"
-}
-
 extension SongOrder {
     func sorted(_ tracks: [Track]) -> [Track] {
         switch self {

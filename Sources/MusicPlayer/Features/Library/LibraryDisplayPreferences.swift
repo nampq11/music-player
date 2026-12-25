@@ -1,0 +1,57 @@
+import SwiftUI
+
+enum LibrarySection: String, CaseIterable, Sendable {
+    case songs = "Songs"
+    case albums = "Albums"
+    case artists = "Artists"
+}
+
+/// Presentation preferences are device-local and do not change library records or playback.
+struct LibraryDisplayOptions: Equatable, Sendable {
+    var showsArtwork = true
+    var showsDuration = false
+    var compactRows = false
+    var defaultSection: LibrarySection = .songs
+}
+
+struct LibraryDisplayPreferences: DynamicProperty {
+    @AppStorage("library.showArtwork") var showsArtwork = true
+    @AppStorage("library.showDuration") var showsDuration = false
+    @AppStorage("library.compactRows") var compactRows = false
+    @AppStorage("library.defaultSection") var defaultSection = LibrarySection.songs
+
+    var options: LibraryDisplayOptions {
+        LibraryDisplayOptions(
+            showsArtwork: showsArtwork, showsDuration: showsDuration, compactRows: compactRows,
+            defaultSection: defaultSection)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var libraryDisplay = LibraryDisplayOptions()
+}
+
+struct LibraryDisplaySettingsView: View {
+    private var preferences = LibraryDisplayPreferences()
+
+    var body: some View {
+        Form {
+            Section("Display") {
+                Toggle("Library artwork", isOn: preferences.$showsArtwork)
+                Toggle("Track duration", isOn: preferences.$showsDuration)
+                Toggle("Compact rows", isOn: preferences.$compactRows)
+            }
+            Section {
+                Picker("Default view", selection: preferences.$defaultSection) {
+                    ForEach(LibrarySection.allCases, id: \.self) { section in
+                        Text(section.rawValue).tag(section)
+                    }
+                }
+            } footer: {
+                Text("Applies when opening the Library in a new app session.")
+            }
+        }
+        .navigationTitle("Library Settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

@@ -13,6 +13,8 @@ Imports preserve original bytes. MP3, FLAC, WAV, AAC, M4A and ALAC (usually in M
 
 Use **Play All** for the displayed order or **Shuffle All** to start a shuffled collection. The controls also work inside an album, artist, playlist or Favorites. Under **Your playlists**, they play your playlists in order and keep a song each time a playlist contains it. Neither control edits a playlist.
 
+Open **Library → Customize Library** to choose library artwork, track duration, compact rows and the default browse view for a new app session. These device-local presentation preferences do not change music, playlists or the playing queue.
+
 For music imported by earlier versions, open **Library → Settings → Refresh Album Details** to pick up supported album artist, disc and track tags. This reads only the app’s existing copies; no reimport is needed.
 
 For offline lyrics, open **Now Playing → More playback options → Lyrics**. The app shows supported embedded lyric text from the app-owned audio file. Open **Lyrics options → Import Lyrics File…** to associate a local .lrc file you are authorized to use; the app copies the selected bytes, leaving the original unchanged. Valid timestamps highlight the corresponding lines; tap a timed line to seek without starting or pausing playback. Follow Playback remains optional. Untimed text is readable without inferred timing. Supported file encodings are UTF-8 (optional BOM) and UTF-16 with BOM; oversized, unsupported and empty files show a readable error. Remove the imported lyric file to return to embedded lyrics. No lyrics are fetched online.
