@@ -284,7 +284,7 @@ struct NativeImportCheck {
             try catalog.setPinned(true, target: .playlist(playlist.id))
         }
         try catalog.setPinned(true, target: .album(selected.id))
-        try catalog.movePins(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        catalog.movePins(fromOffsets: IndexSet(integer: 1), toOffset: 0)
         try storage.save(catalog)
         try require(try storage.load().pins == catalog.pins, "preview pin order persisted")
         var queue = PlaybackQueue()
@@ -300,17 +300,21 @@ struct NativeImportCheck {
         let arguments = CommandLine.arguments
         if arguments.count == 4, arguments[1] == "--preview-library" {
             try await checkArtwork(at: URL(fileURLWithPath: arguments[3]))
+            // The CI-owned temporary parent may use Darwin's /var alias.
+            let requested = URL(fileURLWithPath: arguments[2], isDirectory: true)
+            let parent = requested.deletingLastPathComponent().resolvingSymlinksInPath()
             try makePreviewLibrary(
-                at: URL(fileURLWithPath: arguments[2], isDirectory: true),
+                at: parent.appendingPathComponent(requested.lastPathComponent, isDirectory: true),
                 thumbnail: URL(fileURLWithPath: arguments[3]))
             return
         }
         try require(arguments.count == 1, "unexpected arguments")
         let manager = FileManager.default
-        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = manager.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
         defer { try? manager.removeItem(at: root) }
-        try await checkBulkImport(root: root.resolvingSymlinksInPath())
+        try await checkBulkImport(root: root)
         try await checkLocalLyrics(storage: storage, root: root)
         try await checkTaggedImport(storage: storage, root: root)
         let bytes = silentWAV()

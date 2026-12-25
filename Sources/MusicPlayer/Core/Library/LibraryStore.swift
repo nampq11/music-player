@@ -36,7 +36,10 @@ final class LibraryStore {
             let support = try FileManager.default.url(
                 for: .applicationSupportDirectory, in: .userDomainMask,
                 appropriateFor: nil, create: true)
-            let files = try LibraryStorage(at: support.appendingPathComponent("MusicPlayer", isDirectory: true))
+            // Darwin may spell the trusted system container through /var rather than /private/var.
+            // Canonicalize only that base, before deriving the owned library path. SQLite rejects links.
+            let root = support.resolvingSymlinksInPath().appendingPathComponent("MusicPlayer", isDirectory: true)
+            let files = try LibraryStorage(at: root)
             let restored = try files.load()
             storage = files
             catalog = restored

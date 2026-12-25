@@ -46,6 +46,8 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Open the SQLite catalog beneath the canonical system Application Support directory on Apple platforms while retaining no-follow protection.
+
 - Keep an empty queue unshuffled after restoring a checkpoint whose previously saved tracks are no longer available. ([#6](https://github.com/nampq11/music-player/issues/6))
 
 - Correct folder import containment for verified equivalent Darwin path representations without permitting traversal or symbolic links. ([#57](https://github.com/nampq11/music-player/pull/57))

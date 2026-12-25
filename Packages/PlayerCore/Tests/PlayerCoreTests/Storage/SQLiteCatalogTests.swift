@@ -199,3 +199,20 @@ import Testing
     #expect(try Data(contentsOf: journal) == bytes)
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("library.sqlite3").path))
 }
+
+@Test func sqliteRejectsAnAncestorLinkRatherThanOpeningThroughIt() throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let destination = root.appendingPathComponent("Owned", isDirectory: true)
+    let alias = root.appendingPathComponent("Alias", isDirectory: true)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: destination)
+    let name = "fixture.sqlite3"
+    #expect(throws: CatalogError.storageUnavailable) {
+        _ = try SQLiteConnection(at: alias.appendingPathComponent(name), creating: true)
+    }
+    #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent(name).path))
+    _ = try SQLiteConnection(at: destination.appendingPathComponent(name), creating: true)
+    #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent(name).path))
+}
