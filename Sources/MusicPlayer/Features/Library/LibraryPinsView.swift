@@ -84,7 +84,7 @@ struct LibraryPinsStrip: View {
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var expanded = true
+    @AppStorage("library.pinsExpanded") private var expanded = true
     @ScaledMetric(relativeTo: .body) private var tileWidth: CGFloat = 168
     @ScaledMetric(relativeTo: .body) private var tileHeight: CGFloat = 52
 
@@ -101,8 +101,13 @@ struct LibraryPinsStrip: View {
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 Text(library.pins.count.formatted()).foregroundStyle(.secondary)
                 Spacer()
-                Button("Edit Pins", action: manage)
-                    .frame(minHeight: 44)
+                Button(action: manage) {
+                    Image(systemName: "pencil")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Edit Pins")
             }
             .padding(.horizontal, 16)
             if expanded {

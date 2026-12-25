@@ -153,7 +153,7 @@ class ScopeTests(unittest.TestCase):
 
 
 class PreviewGateTests(unittest.TestCase):
-    def test_search_placeholder_cannot_pass_as_library_categories(self):
+    def test_populated_library_requires_categories_without_duplicate_search_or_playback_actions(self):
         def word(text, left, top):
             return f"5\t{left}\t{top}\t120\t30\t{text}"
 
@@ -162,7 +162,6 @@ class PreviewGateTests(unittest.TestCase):
         placeholder = [word("Songs,", 100, 120), word("albums,", 250, 120), word("artists", 400, 120)]
         fixture = [
             word("Pins", 40, 300), word("Quiet", 40, 350), word("Studies", 180, 350),
-            word("Play", 40, 500), word("All", 180, 500), word("Shuffle", 320, 500), word("All", 500, 500),
             word("A", 100, 1800), word("Quiet", 180, 1800), word("Orbit", 320, 1800),
         ]
         categories = [word("Songs", 40, 210), word("Albums", 240, 210), word("Artists", 440, 210)]
@@ -170,6 +169,8 @@ class PreviewGateTests(unittest.TestCase):
             ([], False),
             (placeholder, False),
             (placeholder + categories, False),
+            (categories + [word("Play", 40, 500), word("All", 180, 500)], False),
+            (categories + [word("Shuffle", 40, 500), word("All", 180, 500)], False),
             ([word("Songs", 40, 210), word("Albums", 240, 260), word("Artists", 440, 210)], False),
             (categories, True),
         ):
@@ -181,7 +182,6 @@ class PreviewGateTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             check_preview(Path("synthetic-library.png"))
-
 
     def test_empty_library_rejects_global_search_prompt(self):
         empty = "Your library is empty\nImport music from Files to listen offline."

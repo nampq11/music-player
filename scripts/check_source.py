@@ -87,7 +87,7 @@ def check_app_sdk(app: Path, expected_sdk: str, simulator: bool) -> None:
 
 
 def check_preview(image: Path) -> None:
-    """Check the pinned collection, collection actions and paused mini player in a populated Library screenshot."""
+    """Check the uncluttered Library header, pinned collection and paused mini player."""
     output = subprocess.check_output(
         ["tesseract", str(image), "stdout", "-l", "eng", "--psm", "11", "tsv"],
         text=True, timeout=30,
@@ -109,8 +109,8 @@ def check_preview(image: Path) -> None:
     ]
     upper = " ".join(row["text"] for row in upper_rows).casefold()
     for action in ("play", "shuffle"):
-        if not re.search(rf"\b{action}\s+all\b", upper):
-            raise ValueError(f"Missing {action.title()} All in Library header of {image.name}")
+        if re.search(rf"\b{action}\s+all\b", upper):
+            raise ValueError(f"{action.title()} All belongs in Library options, not the Library header of {image.name}")
     # The search placeholder contains the same words. Require the actual three
     # title-case category labels in one left-to-right horizontal row.
     categories = []
@@ -127,7 +127,7 @@ def check_preview(image: Path) -> None:
         raise ValueError(f"Missing pinned collection in Library header of {image.name}")
     if has_global_search_prompt(upper):
         raise ValueError(f"Global Search field must not appear in the Library header of {image.name}")
-    print(f"Verified Library categories, pinned collection, collection actions and paused mini player in {image.name}.")
+    print(f"Verified uncluttered Library categories, pinned collection and paused mini player in {image.name}.")
 
 
 def has_global_search_prompt(text: str) -> bool:

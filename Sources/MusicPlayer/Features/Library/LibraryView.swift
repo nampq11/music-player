@@ -365,6 +365,8 @@ private struct MiniPlayerProgress: View {
         if playback.duration > 0 {
             ProgressView(value: min(max(0, playback.position), playback.duration), total: playback.duration)
                 .progressViewStyle(.linear)
+                .scaleEffect(x: 1, y: 0.5, anchor: .bottom)
+                .opacity(0.72)
                 .accessibilityHidden(true)
         }
     }

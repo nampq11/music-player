@@ -25,6 +25,7 @@ extension SongOrder {
 struct LibraryBrowser: View {
     let importMusic: () -> Void
     @Environment(LibraryStore.self) private var library
+    @Environment(PlaybackService.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.libraryDisplay) private var display
     @State private var selectedSection: LibrarySection?
@@ -53,8 +54,6 @@ struct LibraryBrowser: View {
                         .disabled(library.isImporting)
                 }
             } else {
-                CollectionPlaybackControls(collection: section.rawValue, compact: true) { tracksInSection }
-                    .padding(.horizontal, 18)
                 switch section {
                 case .songs:
                     List { SongRows(tracks: library.songOrder.sorted(library.tracks)) }
@@ -76,6 +75,15 @@ struct LibraryBrowser: View {
                         Divider()
                     }
                     if !library.tracks.isEmpty {
+                        Button("Play All", systemImage: "play.fill") {
+                            playback.playCollection(tracksInSection, shuffled: false)
+                        }
+                        .accessibilityLabel("Play All, \(section.rawValue)")
+                        Button("Shuffle All", systemImage: "shuffle") {
+                            playback.playCollection(tracksInSection, shuffled: true)
+                        }
+                        .accessibilityLabel("Shuffle All, \(section.rawValue)")
+                        Divider()
                         Button("Select Songs…", systemImage: "checklist") { destination = .selectSongs }
                     }
                     Button("Manage Pins", systemImage: "pin") { destination = .pins }
