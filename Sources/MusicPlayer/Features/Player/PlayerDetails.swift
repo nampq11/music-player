@@ -59,7 +59,7 @@ struct PlaybackQueueView: View {
             } else {
                 ContentUnavailableView(
                     "Your queue is empty", systemImage: "list.bullet",
-                    description: Text("Play a song or choose Add to Queue from a song’s actions."))
+                    description: Text("Choose Play Next or Play Last from a song, album or playlist."))
             }
         }
         .navigationTitle("Queue")

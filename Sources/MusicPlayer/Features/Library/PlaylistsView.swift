@@ -136,8 +136,7 @@ private struct PlaylistDetail: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
-            let byID = Dictionary(uniqueKeysWithValues: library.tracks.map { ($0.id, $0) })
-            let songs = playlist.trackIDs.compactMap { byID[$0] }
+            let songs = library.songs(in: [playlist])
             List {
                 NavigationLink {
                     PlaylistMembership(id: id)
@@ -178,6 +177,10 @@ private struct PlaylistActions: View {
 
     var body: some View {
         Menu {
+            if !playlist.trackIDs.isEmpty {
+                QueueActions { library.songs(in: [playlist]) }
+                Divider()
+            }
             Button("Rename Playlist…", systemImage: "pencil") {
                 name = playlist.name
                 renaming = true

@@ -70,9 +70,10 @@ final class PlaybackService {
         checkpointQueueChange(loadPlaying: true)
     }
 
-    func enqueue(_ track: Track) {
+    func enqueue(_ tracks: [Track], at placement: QueuePlacement) {
+        guard !tracks.isEmpty else { return }
         let wasEmpty = queue.entries.isEmpty
-        queue.enqueue(track)
+        queue.enqueue(tracks, at: placement)
         checkpointQueueChange(loadPlaying: wasEmpty ? false : nil)
     }
 

@@ -76,6 +76,77 @@ private func track(_ title: String) -> Track {
     #expect(queue.entries.isEmpty && queue.current == nil)
 }
 
+@Test(arguments: [QueuePlacement.next, .last])
+func enqueueIntoAnEmptyQueueSelectsOnlyTheFirstOccurrence(_ placement: QueuePlacement) {
+    let a = track("A")
+    let b = track("B")
+    var queue = PlaybackQueue()
+    queue.enqueue([], at: placement)
+    #expect(queue.currentEntryID == nil && queue.entries.isEmpty)
+    queue.enqueue([b, a, b], at: placement)
+    let entries = queue.entries
+    #expect(queue.tracks == [b, a, b] && !queue.isShuffled)
+    #expect(Set(entries.map(\.id)).count == 3 && queue.currentEntryID == entries[0].id)
+    queue.enqueue([], at: placement)
+    #expect(queue.entries == entries && queue.currentEntryID == entries[0].id)
+}
+
+@Test func nextAndLastKeepThePlayingOccurrenceAndCollectionOrder() {
+    let a = track("A")
+    let b = track("B")
+    let c = track("C")
+    var queue = PlaybackQueue()
+    queue.enqueue([a, b, a, c], at: .last)
+    let original = queue.entries
+    queue.selectEntry(original[2].id)
+    queue.cycleRepeatMode()
+    queue.cycleRepeatMode()
+    queue.enqueue([c, a], at: .next)
+    queue.enqueue([b], at: .next)
+    queue.enqueue([c, b], at: .last)
+    #expect(queue.tracks == [a, b, a, b, c, a, c, c, b])
+    #expect(Set(queue.entries.map(\.id)).count == queue.entries.count)
+    #expect(queue.currentEntryID == original[2].id && queue.repeatMode == .one)
+    #expect(queue.advanceAfterEnd() == a && queue.currentEntryID == original[2].id)
+    #expect(queue.next() == b && queue.currentEntryID != original[1].id)
+}
+
+@Test func shuffledInsertionsRestoreBothOrdersAndTheCurrentPlayhead() throws {
+    let a = track("A")
+    let b = track("B")
+    let c = track("C")
+    var queue = PlaybackQueue()
+    queue.enqueue([a, b, a, c], at: .last)
+    let original = queue.entries
+    queue.toggleShuffle()
+    queue.selectEntry(original[2].id)
+    queue.cycleRepeatMode()
+    let before = queue.entries
+    let insertion = try #require(queue.currentIndex) + 1
+    queue.enqueue([b, a], at: .next)
+    let added = Array(queue.entries[insertion..<(insertion + 2)])
+    queue.enqueue([c], at: .last)
+    let last = try #require(queue.entries.last)
+    #expect(added.map(\.track) == [b, a] && last.track == c)
+    #expect(queue.entries == Array(before.prefix(insertion)) + added + Array(before.dropFirst(insertion)) + [last])
+    #expect(queue.currentEntryID == original[2].id && queue.isShuffled)
+
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = PlaybackCheckpointStore(directory: directory)
+    _ = try store.saveQueue(queue, position: 17.25)
+    let restored = try #require(try store.restore(using: [a, b, c]))
+    var resumed = restored.queue
+    #expect(resumed.entries == queue.entries && resumed.currentEntryID == original[2].id)
+    #expect(resumed.isShuffled && resumed.repeatMode == .all && restored.position == 17.25)
+    resumed.toggleShuffle()
+    #expect(resumed.entries == Array(original.prefix(3)) + added + [original[3], last])
+    #expect(resumed.currentEntryID == original[2].id)
+    queue.move(fromOffsets: IndexSet(integer: queue.entries.count - 1), toOffset: 0)
+    #expect(!queue.isShuffled && queue.entries.first == last && queue.currentEntryID == original[2].id)
+}
+
 @Test func aMoveOutsideTheQueueChangesNothing() {
     let songs = (1...3).map { track("Track \($0)") }
     var queue = PlaybackQueue()
@@ -137,6 +208,16 @@ private func track(_ title: String) -> Track {
     #expect(queue.entries.isEmpty && !queue.isShuffled)
     queue = shuffledQueue()
     #expect(queue.replace(with: songs, startingAt: UUID()) == nil && !queue.isShuffled)
+
+    // A valid shuffled bookmark can also become empty when no track is still in the library.
+    let expired = PlaybackBookmark(queue: shuffledQueue(), position: 12)
+    let restored = try expired.restore(using: [])
+    queue = restored.queue
+    #expect(queue.entries.isEmpty && !queue.isShuffled && queue.currentEntryID == nil)
+    #expect(restored.position == 0 && restored.requiresSnapshot)
+    _ = try PlaybackBookmark(queue: queue, position: 0).restore(using: [])
+    queue.enqueue(songs, at: .next)
+    #expect(!queue.isShuffled && queue.tracks == songs && queue.current == songs[0])
 
     // A bookmark cannot claim shuffle without entries.
     let absent = try JSONEncoder().encode(PlaybackBookmark(queue: PlaybackQueue(), position: 0))
