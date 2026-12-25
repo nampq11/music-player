@@ -36,7 +36,7 @@ enum SQLiteCatalogRows {
             """
             SELECT position, id, file_name, title, artist, album, duration, format, byte_count, sample_rate,
                    codec, channels, bit_depth, estimated_bitrate, content_hash, artwork_available,
-                   album_tags, replay_gain, descriptive_tags, added_at FROM tracks ORDER BY position
+                   album_tags, replay_gain, descriptive_tags, added_at, credits, metadata_overrides FROM tracks ORDER BY position
             """, read: readTrack)
         snapshot.folders = try ordered(database, "SELECT position, id, name, parent_id FROM folders ORDER BY position")
         {
@@ -85,7 +85,9 @@ enum SQLiteCatalogRows {
             artworkAvailable: artwork.map { $0 == 1 }, albumTags: try row.optionalDecode(AlbumTags.self, 16),
             replayGain: try row.optionalDecode(ReplayGainTags.self, 17),
             descriptiveTags: try row.optionalDecode(DescriptiveTags.self, 18),
-            addedAt: try row.optionalReal(19).map { Date(timeIntervalSinceReferenceDate: $0) })
+            addedAt: try row.optionalReal(19).map { Date(timeIntervalSinceReferenceDate: $0) },
+            credits: try row.optionalDecode(MetadataValues.self, 20),
+            metadataOverrides: try row.optionalDecode(MetadataValues.self, 21))
     }
 
     private static func ordered<T>(
@@ -215,25 +217,27 @@ enum SQLiteCatalogRows {
             """
             INSERT INTO tracks(id, position, file_name, title, artist, album, duration, format, byte_count,
                 sample_rate, codec, channels, bit_depth, estimated_bitrate, content_hash,
-                artwork_available, album_tags, replay_gain, descriptive_tags, added_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                artwork_available, album_tags, replay_gain, descriptive_tags, added_at, credits, metadata_overrides)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET position=excluded.position, file_name=excluded.file_name,
                 title=excluded.title, artist=excluded.artist, album=excluded.album, duration=excluded.duration,
                 format=excluded.format, byte_count=excluded.byte_count, sample_rate=excluded.sample_rate,
                 codec=excluded.codec, channels=excluded.channels, bit_depth=excluded.bit_depth,
                 estimated_bitrate=excluded.estimated_bitrate, content_hash=excluded.content_hash,
                 artwork_available=excluded.artwork_available, album_tags=excluded.album_tags,
-                replay_gain=excluded.replay_gain, descriptive_tags=excluded.descriptive_tags, added_at=excluded.added_at
+                replay_gain=excluded.replay_gain, descriptive_tags=excluded.descriptive_tags, added_at=excluded.added_at,
+                credits=excluded.credits, metadata_overrides=excluded.metadata_overrides
             """,
             [
-                .uuid(track.id), .integer(Int64(position)), .text(track.fileName), .text(track.title),
-                .text(track.artist),
-                .text(track.album), .real(track.duration), .text(track.format), .integer(track.byteCount),
+                .uuid(track.id), .integer(Int64(position)), .text(track.fileName), .text(track.importedTitle),
+                .text(track.importedArtist),
+                .text(track.importedAlbum), .real(track.duration), .text(track.format), .integer(track.byteCount),
                 .decimal(track.sampleRate), .string(track.codec), .number(track.channels), .number(track.bitDepth),
                 .decimal(track.estimatedBitrate), .string(track.contentHash),
                 .number(track.artworkAvailable.map { $0 ? 1 : 0 }), try .encoded(track.albumTags),
                 try .encoded(track.replayGain), try .encoded(track.descriptiveTags),
-                .decimal(track.addedAt?.timeIntervalSinceReferenceDate),
+                .decimal(track.addedAt?.timeIntervalSinceReferenceDate), try .encoded(track.credits),
+                try .encoded(track.metadataOverrides),
             ])
     }
 

@@ -38,7 +38,8 @@ final class LibraryStore {
                 appropriateFor: nil, create: true)
             // Darwin may spell the trusted system container through /var rather than /private/var.
             // Canonicalize only that base, before deriving the owned library path. SQLite rejects links.
-            let root = support.resolvingSymlinksInPath().appendingPathComponent("MusicPlayer", isDirectory: true)
+            let root = try LibraryStorage.canonicalSystemDirectory(support).appendingPathComponent(
+                "MusicPlayer", isDirectory: true)
             let files = try LibraryStorage(at: root)
             let restored = try files.load()
             storage = files
@@ -110,9 +111,12 @@ final class LibraryStore {
         try commit { try $0.insert(candidate) }
     }
 
-    func refreshAlbumTags() async {
+    func refreshAlbumTags(trackID: UUID? = nil) async {
         guard !isRefreshingAlbumTags, let storage else { return }
-        let missing = tracks.filter { $0.albumTags == nil || $0.descriptiveTags == nil }
+        let missing = tracks.filter { track in
+            if let trackID { return track.id == trackID }
+            return track.albumTags == nil || track.descriptiveTags == nil || track.credits == nil
+        }
         guard !missing.isEmpty else { return }
         isRefreshingAlbumTags = true
         defer { isRefreshingAlbumTags = false }
@@ -123,16 +127,21 @@ final class LibraryStore {
                 try commit {
                     $0.applyAlbumTags(updates.mapValues(\.album))
                     $0.applyDescriptiveTags(updates.mapValues(\.descriptive))
+                    $0.applyCredits(updates.mapValues(\.credits))
                 }
             }
             if updates.count < missing.count {
-                errorMessage = "Some stored files could not be read. Their album details can be refreshed later."
+                errorMessage = "Some stored files could not be read. Their track details can be refreshed later."
             }
         } catch is CancellationError {
             return
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func setMetadataOverrides(_ values: MetadataValues?, for id: UUID) throws {
+        try commit { try $0.setMetadataOverrides(values, for: id) }
     }
 
     func refreshReplayGainTags() async {

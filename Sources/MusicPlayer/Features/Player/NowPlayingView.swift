@@ -16,6 +16,7 @@ struct NowPlayingView: View {
 
     private enum Detail: Hashable, Identifiable {
         case queue, information, lyrics, sleepTimer
+        case credits(UUID)
         case album(AlbumKey)
         case artist(String)
         var id: Self { self }
@@ -74,6 +75,7 @@ struct NowPlayingView: View {
                     switch detail {
                     case .queue: PlaybackQueueView()
                     case .information: AudioInformationView()
+                    case .credits(let id): TrackDetailsView(trackID: id)
                     case .lyrics: LyricsView()
                     case .sleepTimer: SleepTimerView()
                     case .album(let key): SongCollection(kind: .album(key))
@@ -138,7 +140,7 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             Button {
-                detail = .information
+                detail = .credits(track.id)
             } label: {
                 Image(systemName: "info.circle")
                     .font(.system(size: 22))
@@ -146,7 +148,7 @@ struct NowPlayingView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Track information")
+            .accessibilityLabel("Track details")
         }
     }
 

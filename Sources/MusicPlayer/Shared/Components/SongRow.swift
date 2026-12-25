@@ -117,7 +117,7 @@ struct SongRow: View {
                 quickActions
                 Button("Add to Playlist…", systemImage: "music.note.list") { choosingPlaylist = true }
                 PinAction(target: .song(track.id))
-                Button("Track Info", systemImage: "info.circle") { showingInformation = true }
+                Button("Track Details", systemImage: "info.circle") { showingInformation = true }
                 Divider()
                 Button(role: .destructive) {
                     confirmingRemoval = true
@@ -160,7 +160,7 @@ struct SongRow: View {
         }
         .sheet(isPresented: $showingInformation) {
             NavigationStack {
-                AudioInformationView(trackID: track.id)
+                TrackDetailsView(trackID: track.id)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showingInformation = false }

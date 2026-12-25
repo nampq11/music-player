@@ -296,13 +296,30 @@ struct NativeImportCheck {
         print("Created a synthetic preview library with a paused queue; no audio played.")
     }
 
+    /// Exercise the actual Apple SQLite VFS with its no-follow flag before the larger importer fixture.
+    /// Report only numeric result codes, not database paths or diagnostics containing local data.
+    private static func checkNativeSQLitePath(_ root: URL) throws {
+        let probe = root.appendingPathComponent("PathProbe.sqlite3")
+        var connection: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
+        let status = probe.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return SQLITE_CANTOPEN }
+            return sqlite3_open_v2(path, &connection, flags, nil)
+        }
+        let extended = connection.map { sqlite3_extended_errcode($0) } ?? status
+        if let connection { sqlite3_close(connection) }
+        try require(status == SQLITE_OK, "native no-follow SQLite create failed: \(status)/\(extended)")
+        try FileManager.default.removeItem(at: probe)
+        FileHandle.standardError.write(Data("Native smoke: canonical SQLite path passed\n".utf8))
+    }
+
     static func main() async throws {
         let arguments = CommandLine.arguments
         if arguments.count == 4, arguments[1] == "--preview-library" {
             try await checkArtwork(at: URL(fileURLWithPath: arguments[3]))
             // The CI-owned temporary parent may use Darwin's /var alias.
             let requested = URL(fileURLWithPath: arguments[2], isDirectory: true)
-            let parent = requested.deletingLastPathComponent().resolvingSymlinksInPath()
+            let parent = try LibraryStorage.canonicalSystemDirectory(requested.deletingLastPathComponent())
             try makePreviewLibrary(
                 at: parent.appendingPathComponent(requested.lastPathComponent, isDirectory: true),
                 thumbnail: URL(fileURLWithPath: arguments[3]))
@@ -310,11 +327,16 @@ struct NativeImportCheck {
         }
         try require(arguments.count == 1, "unexpected arguments")
         let manager = FileManager.default
-        let root = manager.temporaryDirectory.resolvingSymlinksInPath()
+        let root = try LibraryStorage.canonicalSystemDirectory(manager.temporaryDirectory)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: root) }
+        try checkNativeSQLitePath(root)
+        FileHandle.standardError.write(Data("Native smoke: initialize owned catalog\n".utf8))
+        let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))
+        FileHandle.standardError.write(Data("Native smoke: batch import\n".utf8))
         try await checkBulkImport(root: root)
+        FileHandle.standardError.write(Data("Native smoke: local lyrics and tags\n".utf8))
         try await checkLocalLyrics(storage: storage, root: root)
         try await checkTaggedImport(storage: storage, root: root)
         let bytes = silentWAV()
@@ -667,6 +689,7 @@ struct NativeImportCheck {
         for (frame, text) in [
             ("TALB", "Two Discs"), ("TPE1", "Guest"), ("TPE2", "Collection"),
             ("TCON", "Jazz"), ("TRCK", "03/12"), ("TPOS", "2/2"),
+            ("TCOM", "Fixture composer"), ("TEXT", "Fixture lyricist"), ("TBPM", "123"), ("TKEY", "Am"),
             ("TXXX", "REPLAYGAIN_TRACK_GAIN\0-6.0 dB"),
             ("TXXX", "REPLAYGAIN_TRACK_PEAK\u{0}1.05"),
         ] {
@@ -689,6 +712,11 @@ struct NativeImportCheck {
         try require(imported.albumTags == expected, "ID3 album artist, disc and track")
         try require(
             imported.genre == "Jazz" && imported.releaseYear == nil && imported.addedAt != nil, "local search metadata")
+        try require(
+            imported.credits?[.composer] == "Fixture composer"
+                && imported.credits?[.songwriter] == "Fixture lyricist"
+                && imported.credits?[.bpm] == "123" && imported.credits?[.musicalKey] == "Am",
+            "explicit embedded ID3 credits and tempo")
         let expectedGain = ReplayGainTags(trackGain: -6, trackPeak: 1.05)
         try require(imported.replayGain == expectedGain, "ID3 ReplayGain metadata")
         try FileManager.default.removeItem(at: source)  // Refresh must need only the app-owned copy.
@@ -700,6 +728,12 @@ struct NativeImportCheck {
         try require(refreshedGain[imported.id] == expectedGain, "ReplayGain refresh from owned copy")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("tagged copy") }
         try require(try Data(contentsOf: copy) == bytes, "metadata scan must not rewrite audio")
+        var altered = bytes
+        altered.append(0)
+        try altered.write(to: copy)
+        let rejectedRefresh = try await AudioImport.refreshLibraryTags(for: [imported], storage: storage)
+        try require(rejectedRefresh.isEmpty, "changed-size file must not supply refreshed tags")
+        try bytes.write(to: copy)
         try storage.discard(imported)
     }
 
@@ -733,8 +767,12 @@ struct NativeImportCheck {
         released.identifier = .iTunesMetadataReleaseDate
         released.dataType = kCMMetadataBaseDataType_UTF8 as String
         released.value = "2020-05-12" as NSString
+        let composer = AVMutableMetadataItem()
+        composer.identifier = .iTunesMetadataComposer
+        composer.dataType = kCMMetadataBaseDataType_UTF8 as String
+        composer.value = "M4A composer" as NSString
         session.metadata = [
-            released, artist, number(.iTunesMetadataTrackNumber, [0, 0, 0, 3, 0, 12, 0, 0]),
+            released, artist, composer, number(.iTunesMetadataTrackNumber, [0, 0, 0, 3, 0, 12, 0, 0]),
             number(.iTunesMetadataDiscNumber, [0, 0, 0, 2, 0, 2]),
         ]
         try await session.export(to: file, as: .m4a)
@@ -742,6 +780,7 @@ struct NativeImportCheck {
         try require(imported.albumTags == AlbumTags(artist: "Collection", disc: 2, track: 3), "M4A album tags")
         try require(
             imported.releaseYear == 2020 && imported.genre == nil, "actual iTunes release tag and missing genre")
+        try require(imported.credits?[.composer] == "M4A composer", "actual iTunes composer tag")
         guard let copy = storage.readableAudioURL(for: imported) else { throw Failure.mismatch("M4A copy") }
         try require(try Data(contentsOf: copy) == Data(contentsOf: file), "import must not re-encode M4A")
         try storage.discard(imported)

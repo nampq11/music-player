@@ -10,12 +10,13 @@ public struct PlayEvent: Identifiable, Codable, Equatable, Sendable {
 
 public enum CatalogError: LocalizedError, Equatable {
     case invalidIndex, unknownVersion, invalidName, duplicateName, duplicateTrack, notFound
-    case previousLibrary, storageBusy, storageUnavailable, staleStorage
+    case previousLibrary, storageBusy, storageUnavailable, staleStorage, invalidMetadata
 
     public var errorDescription: String? {
         switch self {
         case .invalidIndex: "The library contains invalid or conflicting records. The index was not changed."
         case .unknownVersion: "This library was saved by an unsupported version. The index was not changed."
+        case .invalidMetadata: "Enter valid descriptive metadata within the field limits."
         case .invalidName: "Enter a playlist name of 1 to 100 characters."
         case .duplicateName: "A playlist with this name already exists."
         case .duplicateTrack: "This file is already in the library."
@@ -176,15 +177,55 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     /// Apply a completed scan to the current catalog: a concurrent removal must never resurrect a song.
     public mutating func applyAlbumTags(_ updates: [UUID: AlbumTags]) {
+        var former: [Track] = []
         for index in tracks.indices where tracks[index].albumTags == nil {
-            if let tags = updates[tracks[index].id] { tracks[index].albumTags = tags }
+            if let tags = updates[tracks[index].id] {
+                let previous = tracks[index]
+                tracks[index].albumTags = tags
+                if AlbumKey(previous) != AlbumKey(tracks[index]) { former.append(previous) }
+            }
         }
-        reconcilePins()
+        if !former.isEmpty { reconcilePins(formerTracks: former) }
     }
 
     public mutating func applyDescriptiveTags(_ updates: [UUID: DescriptiveTags]) {
-        for index in tracks.indices where tracks[index].descriptiveTags == nil {
-            if let tags = updates[tracks[index].id] { tracks[index].descriptiveTags = tags }
+        for index in tracks.indices {
+            guard let tags = updates[tracks[index].id] else { continue }
+            tracks[index].descriptiveTags = tracks[index].descriptiveTags?.fillingMissing(from: tags) ?? tags
+        }
+    }
+
+    /// Keep imported values independent of user edits. A completed scan never replaces an existing credit.
+    public mutating func applyCredits(_ updates: [UUID: MetadataValues]) {
+        for index in tracks.indices {
+            if let values = updates[tracks[index].id], values.containsOnlyCredits {
+                tracks[index].credits = tracks[index].credits?.fillingMissing(from: values) ?? values
+            }
+        }
+    }
+
+    public mutating func setMetadataOverrides(_ values: MetadataValues?, for id: UUID) throws {
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { throw CatalogError.notFound }
+        let former = tracks[index]
+        tracks[index].metadataOverrides = values?.isEmpty == false ? values : nil
+        if former.artist != tracks[index].artist || AlbumKey(former) != AlbumKey(tracks[index]) {
+            reconcilePins(formerTracks: [former])
+        }
+    }
+
+    /// Backup matching proved one-to-one content identity. The subsequent organization restore reconciles pins.
+    mutating func restoreTrackMetadata(
+        _ metadata: [UUID: (overrides: MetadataValues?, tags: DescriptiveTags?, credits: MetadataValues?)]
+    ) {
+        for index in tracks.indices {
+            guard let values = metadata[tracks[index].id] else { continue }
+            tracks[index].metadataOverrides = values.overrides
+            if let credits = values.credits {
+                tracks[index].credits = tracks[index].credits?.fillingMissing(from: credits) ?? credits
+            }
+            if let tags = values.tags {
+                tracks[index].descriptiveTags = tracks[index].descriptiveTags?.fillingMissing(from: tags) ?? tags
+            }
         }
     }
 
@@ -211,7 +252,7 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         if history.first?.id != activeListeningEventID { activeListeningEventID = nil }
         listeningArchive.removeTracks(removedIDs)
         for index in playlists.indices { playlists[index].entries.removeAll { removedIDs.contains($0.trackID) } }
-        reconcilePins(removed: removed)
+        reconcilePins(formerTracks: removed)
         return removed
     }
 
@@ -320,13 +361,14 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
 
     /// Called only with the validated, remapped contents of a backup preview.
     mutating func restoreOrganization(
-        playlists: [Playlist], folders: [PlaylistFolder] = [], favorites: Set<UUID>, order: SongOrder
+        playlists: [Playlist], folders: [PlaylistFolder] = [], favorites: Set<UUID>, order: SongOrder,
+        formerTracks: [Track] = []
     ) {
         self.playlists = playlists
         self.folders = folders
         favoriteIDs = favorites
         songOrder = order
-        reconcilePins()
+        reconcilePins(formerTracks: formerTracks)
     }
 
     public func isPinned(_ target: LibraryPinTarget) -> Bool {
@@ -359,23 +401,27 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         pins = pins.moved(fromOffsets: offsets, toOffset: destination)
     }
 
-    private mutating func reconcilePins(removed: [Track] = []) {
+    private mutating func reconcilePins(formerTracks: [Track] = []) {
         guard !pins.isEmpty else { return }
         let index = PinIndex(tracks: tracks, playlists: playlists, smartPlaylists: smartPlaylists)
-        let former = Dictionary(uniqueKeysWithValues: removed.map { ($0.id, $0) })
+        let former = Dictionary(uniqueKeysWithValues: formerTracks.map { ($0.id, $0) })
         let albums = former.isEmpty ? [:] : Dictionary(tracks.lazy.map { (AlbumKey($0), $0.id) }) { first, _ in first }
         let artists = former.isEmpty ? [:] : Dictionary(tracks.lazy.map { ($0.artist, $0.id) }) { first, _ in first }
         var seen = Set<PinIdentity>()
         pins = pins.compactMap { pin in
             var updated = pin
-            // If an anchor disappears, retain the same pin ID/order when its collection survives.
+            // If an anchor disappears or leaves its group, preserve the pin when that group survives.
             switch pin.target {
             case .album(let id):
-                if let old = former[id], let replacement = albums[AlbumKey(old)] {
+                if let old = former[id], index.identity(pin.target) != .album(AlbumKey(old)),
+                    let replacement = albums[AlbumKey(old)]
+                {
                     updated.target = .album(replacement)
                 }
             case .artist(let id):
-                if let old = former[id], let replacement = artists[old.artist] {
+                if let old = former[id], index.identity(pin.target) != .artist(old.artist),
+                    let replacement = artists[old.artist]
+                {
                     updated.target = .artist(replacement)
                 }
             default: break
@@ -392,7 +438,8 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     }
 
     private static func validTrack(_ track: Track) -> Bool {
-        track.hasOwnedFileName && (track.addedAt?.timeIntervalSinceReferenceDate.isFinite ?? true)
+        track.hasOwnedFileName && (track.credits?.containsOnlyCredits ?? true)
+            && (track.addedAt?.timeIntervalSinceReferenceDate.isFinite ?? true)
             && track.duration.isFinite && track.duration > 0 && track.byteCount >= 0
             && (track.sampleRate.map { $0.isFinite && $0 > 0 } ?? true) && (track.channels.map { $0 > 0 } ?? true)
             && (track.bitDepth.map { $0 > 0 } ?? true)

@@ -10,6 +10,10 @@ public struct DescriptiveTags: Codable, Equatable, Sendable {
         self.releaseYear = releaseYear.flatMap { (1000...9999).contains($0) ? $0 : nil }
     }
 
+    func fillingMissing(from other: Self) -> Self {
+        Self(genre: genre ?? other.genre, releaseYear: releaseYear ?? other.releaseYear)
+    }
+
     private enum CodingKeys: String, CodingKey { case genre, releaseYear }
 
     public init(from decoder: Decoder) throws {

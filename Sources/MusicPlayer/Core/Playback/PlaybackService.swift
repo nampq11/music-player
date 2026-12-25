@@ -287,10 +287,14 @@ final class PlaybackService {
         }
         let previousSelection = queue.currentEntryID
         let previousCount = queue.entries.count
+        let previousTrack = currentTrack
         queue.reconcile(with: tracks)
         let selectionChanged = queue.currentEntryID != previousSelection
         // Refresh the same item’s optional attenuation without seeking or restarting it.
-        if !selectionChanged { applyPlaybackVolume() }
+        if !selectionChanged {
+            applyPlaybackVolume()
+            if currentTrack != previousTrack { bindings.publish(self) }
+        }
         // Reconciliation only removes occurrences or refreshes metadata; only removals change the checkpoint.
         guard queue.entries.count != previousCount else { return }
         checkpointQueueChange(loadPlaying: selectionChanged ? playbackRequested : nil)

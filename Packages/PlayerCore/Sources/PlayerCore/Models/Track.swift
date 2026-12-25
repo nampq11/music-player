@@ -3,9 +3,9 @@ import Foundation
 public struct Track: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let fileName: String
-    public let title: String
-    public let artist: String
-    public let album: String
+    public let importedTitle: String
+    public let importedArtist: String
+    public let importedAlbum: String
     public let duration: Double
     public let format: String
     public let byteCount: Int64
@@ -20,9 +20,37 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
     public internal(set) var albumTags: AlbumTags?
     public internal(set) var replayGain: ReplayGainTags?
     public internal(set) var descriptiveTags: DescriptiveTags?
+    public internal(set) var credits: MetadataValues?
+    public internal(set) var metadataOverrides: MetadataValues?
     public let addedAt: Date?
-    public var genre: String? { descriptiveTags?.genre }
-    public var releaseYear: Int? { descriptiveTags?.releaseYear }
+    public var title: String { metadataOverrides?[.title] ?? importedTitle }
+    public var artist: String { metadataOverrides?[.artist] ?? importedArtist }
+    public var album: String { metadataOverrides?[.album] ?? importedAlbum }
+    public var genre: String? { metadataOverrides?[.genre] ?? descriptiveTags?.genre }
+    public var releaseYear: Int? { metadataOverrides?[.releaseYear].flatMap(Int.init) ?? descriptiveTags?.releaseYear }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, fileName, duration, format, byteCount, sampleRate, codec, channels, bitDepth, estimatedBitrate,
+            contentHash, artworkAvailable, albumTags, replayGain, descriptiveTags, addedAt, credits, metadataOverrides
+        case importedTitle = "title"
+        case importedArtist = "artist"
+        case importedAlbum = "album"
+    }
+
+    public func importedValue(for field: MetadataField) -> String? {
+        switch field {
+        case .title: importedTitle
+        case .artist: importedArtist
+        case .album: importedAlbum
+        case .genre: descriptiveTags?.genre
+        case .releaseYear: descriptiveTags?.releaseYear.map(String.init)
+        default: credits?[field]
+        }
+    }
+
+    public func metadataValue(for field: MetadataField) -> String? {
+        metadataOverrides?[field] ?? importedValue(for: field)
+    }
 
     public init(
         id: UUID = UUID(),
@@ -42,13 +70,14 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         artworkAvailable: Bool? = nil,
         albumTags: AlbumTags? = nil,
         replayGain: ReplayGainTags? = nil,
-        descriptiveTags: DescriptiveTags? = nil, addedAt: Date? = nil
+        descriptiveTags: DescriptiveTags? = nil, addedAt: Date? = nil,
+        credits: MetadataValues? = nil, metadataOverrides: MetadataValues? = nil
     ) {
         self.id = id
         self.fileName = fileName
-        self.title = title
-        self.artist = artist
-        self.album = album
+        self.importedTitle = title
+        self.importedArtist = artist
+        self.importedAlbum = album
         self.duration = duration
         self.format = format
         self.byteCount = byteCount
@@ -63,6 +92,8 @@ public struct Track: Codable, Identifiable, Equatable, Sendable {
         self.replayGain = replayGain
         self.descriptiveTags = descriptiveTags
         self.addedAt = addedAt
+        self.credits = credits
+        self.metadataOverrides = metadataOverrides
     }
 
     // The first importer stored the raw Core Audio sample rate, including its zero/unknown sentinel.

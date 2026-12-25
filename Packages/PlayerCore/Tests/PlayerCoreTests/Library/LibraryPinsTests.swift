@@ -111,3 +111,40 @@ import Testing
     #expect(restored.pins.count == 9_900)
     #expect(restored.pins.first == pins[100])
 }
+
+@Test func metadataEditsKeepBothPinsWhenTheFormerGroupStillExists() throws {
+    let a1 = catalogTrack("A1", artist: "A", album: "One")
+    let a2 = catalogTrack("A2", artist: "A", album: "One")
+    let b = catalogTrack("B", artist: "B", album: "Two")
+    var catalog = LibraryCatalog()
+    for track in [a1, a2, b] { try catalog.insert(track) }
+    for target: LibraryPinTarget in [.artist(a1.id), .artist(b.id), .album(a1.id), .album(b.id)] {
+        try catalog.setPinned(true, target: target)
+    }
+    let ids = catalog.pins.map(\.id)
+    try catalog.setMetadataOverrides(MetadataValues([.artist: "B", .album: "Two"]), for: a1.id)
+    #expect(catalog.pins.map(\.id) == ids)
+    #expect(catalog.pins.map(\.target) == [.artist(a2.id), .artist(b.id), .album(a2.id), .album(b.id)])
+    try catalog.setMetadataOverrides(nil, for: a1.id)
+    #expect(catalog.pins.map(\.id) == ids)
+    #expect(catalog.isPinned(.artist(a1.id)) && catalog.isPinned(.artist(b.id)))
+    #expect(catalog.isPinned(.album(a1.id)) && catalog.isPinned(.album(b.id)))
+}
+
+@Test func metadataTrueGroupMergeKeepsEarliestPinAndNonGroupingEditsKeepAnchor() throws {
+    let a = catalogTrack("A", artist: "A")
+    let b = catalogTrack("B", artist: "B")
+    var catalog = LibraryCatalog()
+    for track in [a, b] { try catalog.insert(track) }
+    try catalog.setPinned(true, target: .artist(a.id))
+    try catalog.setPinned(true, target: .artist(b.id))
+    let before = catalog.pins
+    try catalog.setMetadataOverrides(MetadataValues([.composer: "Composer"]), for: a.id)
+    #expect(catalog.pins == before)
+    try catalog.setMetadataOverrides(MetadataValues([.artist: "B"]), for: a.id)
+    #expect(catalog.pins == [before[0]])
+    try catalog.setMetadataOverrides(nil, for: a.id)
+    #expect(catalog.pins.map(\.id) == [before[0].id])
+    #expect(catalog.pins.map(\.target) == [.artist(b.id)])
+    #expect(!catalog.isPinned(.artist(a.id)) && catalog.isPinned(.artist(b.id)))
+}
