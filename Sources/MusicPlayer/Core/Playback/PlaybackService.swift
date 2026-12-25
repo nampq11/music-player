@@ -71,15 +71,6 @@ final class PlaybackService {
     var duration: Double { currentTrack?.duration ?? 0 }
     var hasPlayableItem: Bool { player.currentItem != nil && player.currentItem?.status != .failed }
 
-    var sleepTimerTargetID: UUID? {
-        guard let track = currentTrack, !unavailableTrackIDs.contains(track.id), let id = queue.currentEntryID,
-            playbackRequested || position < duration, hasPlayableItem
-        else {
-            return nil
-        }
-        return id
-    }
-
     func attach(
         tracks: [Track], checkpointDirectory: URL, resolveURL: @escaping @MainActor (Track) -> URL?,
         artworkURL: @escaping @MainActor (Track) -> URL?,
@@ -110,6 +101,8 @@ final class PlaybackService {
             errorMessage = "Playback state could not be opened. You can still play your library."
         }
     }
+
+    // MARK: - Queue edits and recovery
 
     func playCollection(_ tracks: [Track], shuffled: Bool) {
         guard !tracks.isEmpty else { return }
@@ -303,6 +296,8 @@ final class PlaybackService {
         checkpointQueueChange(loadPlaying: selectionChanged ? playbackRequested : nil)
     }
 
+    // MARK: - Transport
+
     func next() {
         let skipped = currentTrack?.id
         guard queue.next() != nil else { return }
@@ -372,6 +367,8 @@ final class PlaybackService {
         bindings.publish(self)
     }
 
+    // MARK: - Audio processing
+
     func setPlaybackMode(_ mode: PlaybackMode) {
         playbackMode = mode
         mode.save()
@@ -388,6 +385,17 @@ final class PlaybackService {
     private func applyPlaybackVolume() {
         let volume = playbackMode.volume(replayGain: replayGainMode, tags: currentTrack?.replayGain)
         if player.volume != volume { player.volume = volume }
+    }
+
+    // MARK: - Sleep timer
+
+    var sleepTimerTargetID: UUID? {
+        guard let track = currentTrack, !unavailableTrackIDs.contains(track.id), let id = queue.currentEntryID,
+            playbackRequested || position < duration, hasPlayableItem
+        else {
+            return nil
+        }
+        return id
     }
 
     func setSleepTimer(_ timer: SleepTimer) {
@@ -410,6 +418,16 @@ final class PlaybackService {
         case .off: break
         }
     }
+
+    @discardableResult
+    func stopForExpiredSleepTimer(ending entryID: UUID? = nil) -> Bool {
+        guard sleepTimer.shouldPause(ending: entryID) else { return false }
+        setSleepTimer(.off)
+        if entryID != nil { stopAtEnd() } else { pause() }
+        return true
+    }
+
+    // MARK: - Playback checkpoints
 
     func saveState() {
         guard queueDirty || positionDirty, let checkpointStore else { return }
@@ -435,6 +453,8 @@ final class PlaybackService {
         saveState()
         bindings.publish(self)
     }
+
+    // MARK: - Player item lifecycle
 
     private func loadCurrent(playing: Bool, at start: Double = 0) {
         sleepTimer = sleepTimer.keepingPlayableEntry(queue.currentEntryID)
@@ -538,6 +558,8 @@ final class PlaybackService {
         }
     }
 
+    // MARK: - Playback clock and listening history
+
     func transportChanged() {
         let advancing = playbackRequested && player.timeControlStatus == .playing
         if isPlaying && !advancing { suspendListeningInterval() }
@@ -601,6 +623,8 @@ final class PlaybackService {
         }
     }
 
+    // MARK: - End of item and autoplay
+
     /// Every natural continuation checks the same item, timer and transport intent before touching the queue.
     private func canContinueAfterEnd(_ id: UUID) -> Bool {
         guard itemID == id, pendingSeek == nil, seekID == nil else { return false }
@@ -662,14 +686,6 @@ final class PlaybackService {
         pause()
     }
 
-    @discardableResult
-    func stopForExpiredSleepTimer(ending entryID: UUID? = nil) -> Bool {
-        guard sleepTimer.shouldPause(ending: entryID) else { return false }
-        setSleepTimer(.off)
-        if entryID != nil { stopAtEnd() } else { pause() }
-        return true
-    }
-
     private func cancelAutoplaySelection() {
         autoplayTicket = nil
         autoplayTask?.cancel()
@@ -713,6 +729,8 @@ final class PlaybackService {
         }
     }
 
+    // MARK: - Interruptions and output routes
+
     func interruptionBegan() {
         cancelAutoplaySelection()
         suspendListeningInterval()
@@ -747,36 +765,5 @@ final class PlaybackService {
         guard activeOutput != nil else { return }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         activeOutput = nil
-    }
-}
-
-/// Captured after activation and on route notifications, never from the playhead clock.
-struct ActiveAudioOutput {
-    let route: String
-    let sampleRate: Double
-    let channels: Int
-
-    init(_ session: AVAudioSession) {
-        let ports = session.currentRoute.outputs.map { port in
-            let name = port.portName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let kind: String =
-                switch port.portType {
-                case .builtInSpeaker: "Speaker"
-                case .builtInReceiver: "Receiver"
-                case .headphones: "Wired headphones"
-                case .lineOut: "Line out"
-                case .usbAudio: "USB audio"
-                case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: "Bluetooth"
-                case .airPlay: "AirPlay"
-                case .carAudio: "Car audio"
-                default: port.portType.rawValue
-                }
-            if name.isEmpty { return kind }
-            if kind.isEmpty || name.caseInsensitiveCompare(kind) == .orderedSame { return name }
-            return "\(name) (\(kind))"
-        }.filter { !$0.isEmpty }
-        route = ports.isEmpty ? "Unknown" : ports.joined(separator: ", ")
-        sampleRate = session.sampleRate
-        channels = session.outputNumberOfChannels
     }
 }

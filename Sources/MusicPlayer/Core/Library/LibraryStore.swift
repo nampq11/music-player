@@ -16,6 +16,7 @@ final class LibraryStore {
     private(set) var isRemovingTracks = false
     private(set) var isRefreshingReplayGain = false
     var errorMessage: String?
+    private(set) var playlistUndo: PlaylistMembershipUndo?
 
     /// Playback checkpoints are stored in the library's container, beside its index.
     var checkpointDirectory: URL? { storage?.root }
@@ -28,11 +29,6 @@ final class LibraryStore {
     var history: [PlayEvent] { catalog.history }
     var smartPlaylists: [SmartPlaylist] { catalog.smartPlaylists }
     var collectionSnapshot: LibraryCatalog { catalog }
-    func saveSmartPlaylist(_ playlist: SmartPlaylist, replacing original: SmartPlaylist?) throws {
-        guard smartPlaylists.first(where: { $0.id == playlist.id }) == original else { throw CatalogError.notFound }
-        try commit { try $0.saveSmartPlaylist(playlist) }
-    }
-    func deleteSmartPlaylist(_ id: UUID) { edit { $0.deleteSmartPlaylist(id) } }
     var recentlyPlayed: [Track] { catalog.recentlyPlayed }
 
     init() {
@@ -66,15 +62,12 @@ final class LibraryStore {
         return (result.queue, result.position, result.missingOccurrences, snapshot)
     }
 
-    func songs(in playlists: [Playlist]) -> [Track] {
-        let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
-        return playlists.flatMap { playlist in playlist.entries.compactMap { byID[$0.trackID] } }
-    }
-
     func artworkURL(for track: Track) -> URL? {
         guard track.artworkAvailable == true else { return nil }
         return storage?.artworkURL(for: track.id)
     }
+
+    // MARK: - Import and metadata refresh
 
     func importFiles(_ urls: [URL]) {
         guard !isImporting, !urls.isEmpty else { return }
@@ -139,10 +132,27 @@ final class LibraryStore {
         }
     }
 
-    func storageUsage(for tracks: [Track]) async throws -> LibraryStorageUsage {
-        guard let storage else { throw CatalogError.invalidIndex }
-        return try await storage.usage(for: tracks)
+    func refreshReplayGainTags() async {
+        guard !isRefreshingReplayGain, let storage else { return }
+        let missing = tracks.filter { $0.replayGain == nil }
+        guard !missing.isEmpty else { return }
+        isRefreshingReplayGain = true
+        defer { isRefreshingReplayGain = false }
+        do {
+            let updates = try await AudioImport.refreshReplayGainTags(for: missing, storage: storage)
+            try Task.checkCancellation()
+            if !updates.isEmpty { try commit { $0.applyReplayGainTags(updates) } }
+            if updates.count < missing.count {
+                errorMessage = "Some stored files could not be read. Their ReplayGain tags can be refreshed later."
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
+
+    // MARK: - Lyrics
 
     func lyrics(for id: UUID) async -> LocalLyrics {
         guard let storage, let track = tracks.first(where: { $0.id == id }) else { return .unavailable }
@@ -163,24 +173,11 @@ final class LibraryStore {
         try storage.removeLyrics(for: id)
     }
 
-    func refreshReplayGainTags() async {
-        guard !isRefreshingReplayGain, let storage else { return }
-        let missing = tracks.filter { $0.replayGain == nil }
-        guard !missing.isEmpty else { return }
-        isRefreshingReplayGain = true
-        defer { isRefreshingReplayGain = false }
-        do {
-            let updates = try await AudioImport.refreshReplayGainTags(for: missing, storage: storage)
-            try Task.checkCancellation()
-            if !updates.isEmpty { try commit { $0.applyReplayGainTags(updates) } }
-            if updates.count < missing.count {
-                errorMessage = "Some stored files could not be read. Their ReplayGain tags can be refreshed later."
-            }
-        } catch is CancellationError {
-            return
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+    // MARK: - Storage and track removal
+
+    func storageUsage(for tracks: [Track]) async throws -> LibraryStorageUsage {
+        guard let storage else { throw CatalogError.invalidIndex }
+        return try await storage.usage(for: tracks)
     }
 
     func removeTrack(_ trackID: UUID) {
@@ -217,6 +214,19 @@ final class LibraryStore {
         }
     }
 
+    // MARK: - Library organization
+
+    var songOrder: SongOrder {
+        // The previous app stored this preference in UserDefaults; do not reset it on upgrade.
+        catalog.songOrder ?? UserDefaults.standard.string(forKey: "librarySongOrder").flatMap(SongOrder.init(rawValue:))
+            ?? .title
+    }
+
+    func setSongOrder(_ order: SongOrder) { edit { $0.songOrder = order } }
+
+    func setHidden(_ hidden: Bool, trackID: UUID) { edit { try $0.setHidden(hidden, trackID: trackID) } }
+    func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }
+
     func isPinned(_ target: LibraryPinTarget) -> Bool { catalog.isPinned(target) }
     func setPinned(_ pinned: Bool, target: LibraryPinTarget) { edit { try $0.setPinned(pinned, target: target) } }
     func removePin(_ id: UUID) { edit { $0.removePin(id) } }
@@ -225,6 +235,19 @@ final class LibraryStore {
         guard catalog.pins.map(\.id) == expected else { return }
         edit { $0.movePins(fromOffsets: offsets, toOffset: destination) }
     }
+
+    // MARK: - Playlists and folders
+
+    func songs(in playlists: [Playlist]) -> [Track] {
+        let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
+        return playlists.flatMap { playlist in playlist.entries.compactMap { byID[$0.trackID] } }
+    }
+
+    func saveSmartPlaylist(_ playlist: SmartPlaylist, replacing original: SmartPlaylist?) throws {
+        guard smartPlaylists.first(where: { $0.id == playlist.id }) == original else { throw CatalogError.notFound }
+        try commit { try $0.saveSmartPlaylist(playlist) }
+    }
+    func deleteSmartPlaylist(_ id: UUID) { edit { $0.deleteSmartPlaylist(id) } }
 
     func createFolder(named name: String, in parentID: UUID?) {
         edit { _ = try $0.createFolder(named: name, in: parentID) }
@@ -240,15 +263,11 @@ final class LibraryStore {
         edit { $0.reorderFolders(in: parent, fromOffsets: offsets, toOffset: destination) }
     }
 
-    func setHidden(_ hidden: Bool, trackID: UUID) { edit { try $0.setHidden(hidden, trackID: trackID) } }
-    func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }
     func createPlaylist(named name: String, in folderID: UUID? = nil) {
         edit { try $0.createPlaylist(named: name, in: folderID) }
     }
     func renamePlaylist(_ id: UUID, to name: String) { edit { try $0.renamePlaylist(id, to: name) } }
     func deletePlaylist(_ id: UUID) { edit { try $0.deletePlaylist(id) } }
-
-    private(set) var playlistUndo: PlaylistMembershipUndo?
 
     /// A batch publishes both the catalog and its reversible membership change only after one durable save.
     func changeMembership(_ change: (inout LibraryCatalog) throws -> Void) throws {
@@ -283,6 +302,8 @@ final class LibraryStore {
             try changeMembership { try $0.removeEntries(selected, from: playlist) }
         } catch { errorMessage = error.localizedDescription }
     }
+
+    // MARK: - Listening history and privacy
 
     var listeningTotals: [UUID: ListeningTotal] { catalog.listeningTotals }
     func listeningReport(_ period: ListeningPeriod, at date: Date, previous: Bool) -> ListeningReport {
@@ -339,13 +360,7 @@ final class LibraryStore {
         } catch { errorMessage = "Listening data could not be removed. \(error.localizedDescription)" }
     }
 
-    var songOrder: SongOrder {
-        // The previous app stored this preference in UserDefaults; do not reset it on upgrade.
-        catalog.songOrder ?? UserDefaults.standard.string(forKey: "librarySongOrder").flatMap(SongOrder.init(rawValue:))
-            ?? .title
-    }
-
-    func setSongOrder(_ order: SongOrder) { edit { $0.songOrder = order } }
+    // MARK: - Backup and restore
 
     func exportBackup() async throws -> Data {
         guard let storage else { throw CatalogError.invalidIndex }
@@ -362,6 +377,8 @@ final class LibraryStore {
         catalog = try preview.restore(replacing: catalog, in: storage)
         playlistUndo = nil
     }
+
+    // MARK: - Catalog transactions
 
     private func edit(_ change: (inout LibraryCatalog) throws -> Void) {
         do { try commit(change) } catch { errorMessage = error.localizedDescription }
