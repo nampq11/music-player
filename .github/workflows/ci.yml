@@ -76,10 +76,14 @@ jobs:
           swift --version
           xcrun --sdk iphoneos --show-sdk-version
           xtool --version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          export MUSIC_PLAYER_SDK_ROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
           xtool dev build
           xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
+          python3 scripts/check_source.py --app xtool/MusicPlayer.app --sdk "$sdk"
           xtool dev build --configuration release
           xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
+          python3 scripts/check_source.py --app xtool/MusicPlayer.app --sdk "$sdk"
           python3 - <<'PY'
           import pathlib, plistlib
           app = pathlib.Path("xtool/MusicPlayer.app")
@@ -160,8 +164,11 @@ jobs:
           device="$SIM_DEVICE"
           trap 'xcrun simctl delete "$device" >/dev/null || true' EXIT
           # Avoid CPU and memory contention between compilation and simulator startup.
+          export MUSIC_PLAYER_SDK_ROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
           xtool dev build --triple "$(uname -m)-apple-ios-simulator"
           xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
+          python3 scripts/check_source.py --app xtool/MusicPlayer.app \
+            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-version)" --simulator
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           app="xtool/MusicPlayer.app"

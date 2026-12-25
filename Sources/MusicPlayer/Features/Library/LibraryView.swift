@@ -54,19 +54,20 @@ struct LibraryView: View {
     private var modernTabs: some View {
         TabView {
             Tab("Library", systemImage: "music.note.house") {
-                playerNavigation { LibraryBrowser { importing = true } }
+                NavigationStack { LibraryBrowser { importing = true } }
             }
             Tab("Playlists", systemImage: "music.note.list") {
-                playerNavigation { PlaylistsView() }
+                NavigationStack { PlaylistsView() }
             }
             Tab(role: .search) {
-                playerNavigation {
-                    SearchView(query: query)
-                        .searchable(text: $query, prompt: "Songs, artists, albums")
-                }
+                NavigationStack { SearchView(query: query) }
             }
         }
+        .searchable(text: $query, prompt: "Songs, artists, albums")
         .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory(isEnabled: playback.currentTrack != nil || library.isImporting) {
+            NativePlayerAccessory(open: { showingPlayer = true })
+        }
     }
 
     private var legacyTabs: some View {
@@ -90,13 +91,7 @@ struct LibraryView: View {
         _ title: String, icon: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        playerNavigation(content: content)
-            .tabItem { Label(title, systemImage: icon) }
-    }
-
-    private func playerNavigation<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         NavigationStack { content() }
-            // Keep transport controls visible even when native tab accessories are unavailable.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if library.isImporting || playback.currentTrack != nil {
                     VStack(spacing: 0) {
@@ -109,6 +104,7 @@ struct LibraryView: View {
                     .background(.bar)
                 }
             }
+            .tabItem { Label(title, systemImage: icon) }
     }
 }
 
@@ -116,6 +112,32 @@ struct LibraryView: View {
 enum AppAccent {
     static let light = Color(red: 0.31, green: 0.32, blue: 0.47)
     static let dark = Color(red: 0.79, green: 0.80, blue: 0.96)
+}
+
+@available(iOS 26.1, *)
+private struct NativePlayerAccessory: View {
+    let open: () -> Void
+    @Environment(LibraryStore.self) private var library
+    @Environment(PlaybackService.self) private var playback
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    private var compact: Bool { placement == .inline }
+
+    var body: some View {
+        if let track = playback.currentTrack {
+            HStack(spacing: 0) {
+                if library.isImporting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(.leading, 8)
+                        .accessibilityLabel("Importing music")
+                }
+                MiniPlayer(track: track, open: open, compact: compact)
+            }
+        } else {
+            ImportStatus()
+        }
+    }
 }
 
 private struct ImportStatus: View {
@@ -162,6 +184,7 @@ struct PlayerErrorAlert: ViewModifier {
 private struct MiniPlayer: View {
     let track: Track
     let open: () -> Void
+    var compact = false
 
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
@@ -171,14 +194,18 @@ private struct MiniPlayer: View {
         HStack(spacing: 4) {
             Button(action: open) {
                 HStack(spacing: 8) {
-                    CoverArt(url: library.artworkURL(for: track))
-                        .frame(width: 44, height: 44)
+                    if !compact || !typeSize.isAccessibilitySize {
+                        CoverArt(url: library.artworkURL(for: track))
+                            .frame(width: compact ? 34 : 44, height: compact ? 34 : 44)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title).font(.subheadline.weight(.semibold))
                             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        Text(track.artist).font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        MiniPlayerProgress()
+                        if !compact {
+                            Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                            MiniPlayerProgress()
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -191,7 +218,7 @@ private struct MiniPlayer: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel(playback.playbackRequested ? "Pause" : "Play")
-            if !typeSize.isAccessibilitySize {
+            if !compact && !typeSize.isAccessibilitySize {
                 Button(action: playback.next) {
                     Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
                 }
@@ -200,7 +227,7 @@ private struct MiniPlayer: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, 4)
     }
 }

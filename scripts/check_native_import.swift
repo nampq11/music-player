@@ -1,6 +1,7 @@
 // Headless Apple-framework smoke test. The temporary PCM fixture is silent; nothing plays.
 import CoreGraphics
 import Foundation
+import ImageIO
 import PlayerCore
 import Vision
 
@@ -92,11 +93,22 @@ struct NativeImportCheck {
     /// The selected fixture sorts first in the library, so its title in the bottom quarter
     /// must belong to the mini player, not the selected song row.
     private static func verifyPreview(at image: URL) throws {
+        guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+            let pixels = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else {
+            throw Failure.mismatch("Unreadable preview image: \(image.lastPathComponent)")
+        }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
+        // Hosted macOS VMs may not provide the accelerator required by the default path.
+        request.usesCPUOnly = true
         request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 0.25)
-        try VNImageRequestHandler(url: image, options: [:]).perform([request])
+        do {
+            try VNImageRequestHandler(cgImage: pixels, options: [:]).perform([request])
+        } catch {
+            throw Failure.mismatch("Vision text recognition failed for \(image.lastPathComponent): \(error)")
+        }
         let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
         try require(
             text.localizedCaseInsensitiveContains(previewTrackTitle),
