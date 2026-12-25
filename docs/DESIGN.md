@@ -13,13 +13,13 @@ SwiftUI and Observation present one local library on iOS 18+. The target device 
 
 ## Presentation
 
-On iOS 26.1 and later, SwiftUI owns the floating tab bar, dedicated search tab and conditional bottom accessory. The mini player is one persistent accessory rather than a custom bar in every navigation stack; its inline form keeps the title and Play/Pause available when the tab bar minimizes. Older versions retain the existing insets and conventional search field, preserving iOS 18 deployment support. Navigation and controls inherit the platform appearance with an adaptive Fermata accent. No custom glass shader or tab-bar geometry is required.
+On iOS 26.1 and later, SwiftUI owns the native tab bar, dedicated search-role tab and scroll minimization when supported by the runtime. The first iOS 27.2 simulator preview showed a restored selection but did not render the native bottom accessory. Both tab variants therefore share one safe-area mini player inset within the selected navigation stack, so transport controls never depend on native accessory presentation. Search is scoped to the Search tab. The older tab layout preserves iOS 18 deployment support. Navigation and controls inherit the platform appearance with an adaptive Fermata accent; inline native accessory minimization is deferred until it is verified.
 
 Library keeps the saved sort preference, uses artwork-first adaptive album tiles with a list at accessibility text sizes, and keeps artist and album identities consistent with grouped search results. Search debounces input and sorts a cancellable immutable track snapshot off the UI actor; only a result matching the current query and catalog is rendered. Playlists expose favorites, recents and history without duplicating catalog state. Now Playing is a focused artwork and transport surface; queue and audio properties are presented separately. Queue edits still use stable occurrence IDs and the complete native reorder list, even when the reading view distinguishes the current item and upcoming items. Audio properties and output route controls remain factual and unchanged.
 
 The app declares the system launch screen in its bundle configuration, as required by the iOS 27 SDK. Apple-runner verification records the device and simulator executable build versions to distinguish runtime availability from the SDK actually recorded in the Mach-O executable.
 
-The simulator smoke captures empty and populated library previews in light and dark appearance using only a disposable silent fixture and paused checkpoint. These are inspectable UI previews, not automated visual comparison or device accessibility/audio verification.
+The simulator smoke captures empty and populated library previews in light and dark appearance using only a disposable silent fixture and paused checkpoint. A required Vision text check recognizes the selected synthetic track title in the bottom quarter of both populated previews; the selected track sorts first, outside that region. This catches a missing mini player but is not a comprehensive visual comparison or device accessibility/audio verification.
 
 ## Storage and invariants
 

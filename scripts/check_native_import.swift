@@ -1,10 +1,14 @@
 // Headless Apple-framework smoke test. The temporary PCM fixture is silent; nothing plays.
+import CoreGraphics
 import Foundation
 import PlayerCore
+import Vision
 
 @main
 struct NativeImportCheck {
     enum Failure: Error { case mismatch(String) }
+
+    private static let previewTrackTitle = "A Quiet Orbit"
 
     private static func require(_ condition: Bool, _ description: String) throws {
         if !condition { throw Failure.mismatch(description) }
@@ -41,7 +45,7 @@ struct NativeImportCheck {
         try require(!manager.fileExists(atPath: root.path), "preview destination already exists")
         let storage = try LibraryStorage(at: root)
         let samples = [
-            ("Quiet Orbit", "Northern Room", "Quiet Studies"),
+            (previewTrackTitle, "Northern Room", "Quiet Studies"),
             ("Still Water", "Harbor Lines", "Still Water"),
             ("Golden Day", "June Static", "Golden Days"),
             ("Low Tide", "North Window", "Low Tide"),
@@ -85,8 +89,29 @@ struct NativeImportCheck {
         print("Created a synthetic preview library with a paused queue; no audio played.")
     }
 
+    /// The selected fixture sorts first in the library, so its title in the bottom quarter
+    /// must belong to the mini player, not the selected song row.
+    private static func verifyPreview(at image: URL) throws {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 0.25)
+        try VNImageRequestHandler(url: image, options: [:]).perform([request])
+        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        try require(
+            text.localizedCaseInsensitiveContains(previewTrackTitle),
+            "Missing mini player title in bottom quarter of \(image.lastPathComponent)")
+        print("Verified paused mini player in \(image.lastPathComponent).")
+    }
+
     static func main() async throws {
         let arguments = CommandLine.arguments
+        if arguments.count == 4, arguments[1] == "--verify-preview" {
+            for path in arguments.dropFirst(2) {
+                try verifyPreview(at: URL(fileURLWithPath: path))
+            }
+            return
+        }
         if arguments.count == 4, arguments[1] == "--preview-library" {
             try makePreviewLibrary(
                 at: URL(fileURLWithPath: arguments[2], isDirectory: true),

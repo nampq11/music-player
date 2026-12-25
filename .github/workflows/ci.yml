@@ -99,8 +99,8 @@ jobs:
       - name: Exercise the real importer with a temporary silent file
         timeout-minutes: 5
         run: |
-          build_dir="$(mktemp -d)"
-          trap 'rm -rf "$build_dir"' EXIT
+          build_dir="$RUNNER_TEMP/native-import-check"
+          mkdir "$build_dir"
           target="$(uname -m)-apple-macos15.0"
           swiftc -swift-version 6 -target "$target" -emit-module -emit-library -module-name PlayerCore \
             Packages/PlayerCore/Sources/PlayerCore/*.swift -emit-module-path "$build_dir/PlayerCore.swiftmodule" \
@@ -148,12 +148,10 @@ jobs:
               print(f"Selected {name}, {rid}")
               break
           else:
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                  print("Simulator launch not run: no compatible installed iOS 27 iPhone/runtime pair.", file=f)
+              raise SystemExit("No compatible installed iOS 27 iPhone/runtime pair; simulator verification is required.")
           PYTHON
       - name: Install and launch on the selected iPhone simulator
         timeout-minutes: 12
-        if: steps.simulator.outputs.device != ''
         env:
           IOS_RUNTIME: ${{ steps.simulator.outputs.runtime }}
           SIM_DEVICE: ${{ steps.simulator.outputs.device }}
@@ -198,10 +196,15 @@ jobs:
           echo "Fresh $SIM_NAME simulator install, launch and paused-library screenshot capture passed ($IOS_RUNTIME); no audio was played." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload simulator UI previews
         timeout-minutes: 5
-        if: steps.simulator.outputs.device != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: simulator-ui-previews
           path: ${{ runner.temp }}/ui-preview/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the paused mini player is visible in both previews
+        timeout-minutes: 2
+        run: |
+          build_dir="$RUNNER_TEMP/native-import-check"
+          DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import" --verify-preview \
+            "$RUNNER_TEMP/ui-preview/library-light.png" "$RUNNER_TEMP/ui-preview/library-dark.png"
