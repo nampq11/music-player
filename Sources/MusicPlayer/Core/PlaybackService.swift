@@ -37,12 +37,12 @@ final class PlaybackService {
 
     func attach(
         tracks: [Track], checkpointDirectory: URL, resolveURL: @escaping @MainActor (Track) -> URL?,
-        onFirstPlay: @escaping @MainActor (UUID) -> Void
+        artworkURL: @escaping @MainActor (Track) -> URL?, onFirstPlay: @escaping @MainActor (UUID) -> Void
     ) {
         guard self.resolveURL == nil else { return }
         self.resolveURL = resolveURL
         self.onFirstPlay = onFirstPlay
-        bindings.connect(self, player: player)
+        bindings.connect(self, player: player, artworkURL: artworkURL)
 
         do {
             let store = PlaybackCheckpointStore(directory: checkpointDirectory)

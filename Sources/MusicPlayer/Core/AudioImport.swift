@@ -17,6 +17,8 @@ enum LocalAudioAsset {
 }
 
 enum AudioImport {
+    static let thumbnailMaxPixelSize = 480
+
     private enum Failure: LocalizedError {
         case unsupported, unreadable, protected, providerUnavailable
 
@@ -180,7 +182,7 @@ enum AudioImport {
                 [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 480,
+                    kCGImageSourceThumbnailMaxPixelSize: thumbnailMaxPixelSize,
                 ] as CFDictionary),
             let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
         else { return false }

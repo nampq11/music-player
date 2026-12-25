@@ -1,6 +1,8 @@
 // Headless Apple-framework smoke test. The temporary PCM fixture is silent; nothing plays.
 import Foundation
+import ImageIO
 import PlayerCore
+import UniformTypeIdentifiers
 
 @main
 struct NativeImportCheck {
@@ -34,6 +36,56 @@ struct NativeImportCheck {
         little(UInt32(frames * 2))
         bytes.append(Data(repeating: 0, count: frames * 2))
         return bytes
+    }
+
+    /// Exercise the same off-main decoder and selection lifecycle used by system Now Playing.
+    @MainActor
+    private static func checkArtwork(at thumbnail: URL) async throws {
+        let loader = NowPlayingArtwork()
+        var displayedSizes: [Int?] = []
+        let publish: @MainActor (CGImage?) -> Void = { image in
+            displayedSizes.append(image.map { max($0.width, $0.height) })
+        }
+        let first = loader.select(thumbnail, publish: publish)
+        try require(first != nil && displayedSizes == [nil], "new selection clears previous cover immediately")
+        try require(loader.select(thumbnail, publish: publish) == nil, "in-flight artwork load reused")
+        await first?.value
+        guard displayedSizes.count == 2, let size = displayedSizes[1] else {
+            throw Failure.mismatch("generated local JPEG was not decoded")
+        }
+        try require((1...AudioImport.thumbnailMaxPixelSize).contains(size), "decoded dimensions are bounded")
+        try require(
+            loader.select(thumbnail, publish: publish) == nil && displayedSizes.count == 2, "cached cover reused")
+
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let damaged = temporary.appendingPathComponent("damaged.jpg")
+        try Data("not a thumbnail".utf8).write(to: damaged)
+        let oversized = temporary.appendingPathComponent("oversized.jpg")
+        guard
+            let context = CGContext(
+                data: nil, width: AudioImport.thumbnailMaxPixelSize + 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+            let oversizeImage = context.makeImage(),
+            let destination = CGImageDestinationCreateWithURL(
+                oversized as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw Failure.mismatch("oversized thumbnail fixture") }
+        CGImageDestinationAddImage(destination, oversizeImage, nil)
+        try require(CGImageDestinationFinalize(destination), "oversized JPEG written")
+        for unavailable in [damaged, oversized, temporary.appendingPathComponent("missing.jpg")] {
+            displayedSizes.removeAll()
+            await loader.select(unavailable, publish: publish)?.value
+            try require(displayedSizes == [nil], "missing, damaged or oversized artwork omits the cover")
+            try require(loader.select(unavailable, publish: publish) == nil, "failed thumbnail is not repeatedly read")
+        }
+
+        displayedSizes.removeAll()
+        let superseded = loader.select(thumbnail, publish: publish)
+        loader.select(nil, publish: publish)
+        await superseded?.value
+        try require(displayedSizes == [nil, nil], "late result cannot install artwork on a track without a cover")
+        print("Passed local artwork loading, cache reuse, missing/corrupt covers and selection invalidation.")
     }
 
     /// Creates an isolated, synthetic library for a paused simulator UI smoke.
@@ -90,6 +142,7 @@ struct NativeImportCheck {
     static func main() async throws {
         let arguments = CommandLine.arguments
         if arguments.count == 4, arguments[1] == "--preview-library" {
+            try await checkArtwork(at: URL(fileURLWithPath: arguments[3]))
             try makePreviewLibrary(
                 at: URL(fileURLWithPath: arguments[2], isDirectory: true),
                 thumbnail: URL(fileURLWithPath: arguments[3]))
