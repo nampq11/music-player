@@ -74,6 +74,41 @@ struct NativeImportCheck {
         print("Passed metadata-only native backup, content-verified reinstall restore and missing-file preview.")
     }
 
+    private static func checkPlaylistInterchange(track: Track, original: URL, storage: LibraryStorage, root: URL)
+        async throws
+    {
+        var catalog = LibraryCatalog()
+        try catalog.insert(track)
+        try catalog.createPlaylist(named: "Road", adding: [track.id, track.id], duplicates: .addAnyway)
+        let list = catalog.playlists[0]
+        let folder = root.appendingPathComponent("Media", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let external = folder.appendingPathComponent("Renamed.wav")
+        let bytes = try Data(contentsOf: original)
+        try bytes.write(to: external)
+        let exported = try await PlaylistFiles.exportM3U(
+            playlist: list, tracks: [track], storage: storage, folder: folder)
+        let document = try await PlaylistFiles.read(exported)
+        try require(
+            document.entries.compactMap(\.relativePath) == ["Renamed.wav", "Renamed.wav"], "portable paths and order")
+        let withoutFolder = try await PlaylistFiles.preview(document, tracks: [track], storage: storage)
+        try require(withoutFolder.matches == [.missing, .missing], "no path-based guessing or implicit access")
+        let withFolder = try await PlaylistFiles.preview(document, tracks: [track], storage: storage, folder: folder)
+        try require(
+            withFolder.matches == [.matched(track.id), .matched(track.id)], "folder fingerprints match repeated entries"
+        )
+        let manifest = try await PlaylistFiles.exportManifest(playlist: list, tracks: [track], storage: storage)
+        let parsed = try PlaylistInterchange(manifest: manifest)
+        let matched = try await PlaylistFiles.preview(parsed, tracks: [track], storage: storage)
+        try require(matched.matches == [.matched(track.id), .matched(track.id)], "pathless identity round trip")
+        let alias = folder.appendingPathComponent("Alias.wav")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: external)
+        let link = try PlaylistInterchange(m3u: Data("Alias.wav".utf8), name: "Link", allowLegacyEncoding: false)
+        let rejected = try await PlaylistFiles.preview(link, tracks: [track], storage: storage, folder: folder)
+        try require(rejected.matches == [.missing], "a relative symlink is not a trusted file")
+        try require(try Data(contentsOf: external) == bytes, "playlist interchange never rewrites audio")
+    }
+
     private static func silentWAV(frames: Int = 4_410) -> Data {
         var bytes = Data()
         func tag(_ name: String) { bytes.append(contentsOf: name.utf8) }
@@ -291,6 +326,7 @@ struct NativeImportCheck {
         try catalog.insert(track)
         try storage.save(catalog)
         try await checkLibraryBackup(track: track, original: source, storage: storage, root: root)
+        try await checkPlaylistInterchange(track: track, original: source, storage: storage, root: root)
         let alias = root.appendingPathComponent("A different title.wav")
         try bytes.write(to: alias)
         let duplicate = try await AudioImport.prepare(alias, storage: storage)

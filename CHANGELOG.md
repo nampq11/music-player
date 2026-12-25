@@ -9,6 +9,8 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Import local M3U/M3U8 and pathless playlist JSON with a match preview, explicit corrections and repeated entries; export playlist JSON or M3U8 beside a verified user-selected media layout without copying audio. ([#54](https://github.com/nampq11/music-player/issues/54))
+
 - Track Info distinguishes source encoding, resolution and estimated bitrate from the active route, negotiated session rate/channels and app ReplayGain attenuation. ([#34](https://github.com/nampq11/music-player/issues/34))
 - Sleep Timer adds a custom duration and End of Current Track, with remaining time and cancellation from Now Playing or Settings. ([#39](https://github.com/nampq11/music-player/issues/39))
 - Undo the last supported queue edit to restore its order, selected occurrence and position while paused; unavailable files are skipped and oversized edits require confirmation. ([#50](https://github.com/nampq11/music-player/issues/50))

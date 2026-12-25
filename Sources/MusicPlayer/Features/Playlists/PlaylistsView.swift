@@ -10,6 +10,7 @@ struct PlaylistsView: View {
     @State private var merging = false
     @State private var creating = false
     @State private var creatingFolder = false
+    @State private var importingPlaylist = false
     @State private var name = ""
 
     private var compact: Bool { display.usesCompactRows(at: typeSize) }
@@ -34,6 +35,7 @@ struct PlaylistsView: View {
                     Menu {
                         Button("New Playlist…", systemImage: "music.note.list") { beginCreating() }
                         Button("New Folder…", systemImage: "folder.badge.plus") { beginCreating(folder: true) }
+                        Button("Import Playlist…", systemImage: "square.and.arrow.down") { importingPlaylist = true }
                         if library.playlists.count > 1 {
                             Button("Merge Playlists…", systemImage: "rectangle.stack.badge.plus") { merging = true }
                         }
@@ -44,6 +46,7 @@ struct PlaylistsView: View {
             }
         }
         .sheet(isPresented: $merging) { CombinePlaylistsView(folderID: folderID) }
+        .sheet(isPresented: $importingPlaylist) { PlaylistImportView(folderID: folderID) }
         .alert(creatingFolder ? "New Folder" : "New Playlist", isPresented: $creating) {
             TextField(creatingFolder ? "Folder name" : "Playlist name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -351,6 +354,7 @@ private struct PlaylistActions: View {
     var selectEntries: (() -> Void)?
     var didDelete: () -> Void = {}
     @State private var duplicating = false
+    @State private var exporting = false
     @Environment(LibraryStore.self) private var library
     @State private var moving = false
     @State private var renaming = false
@@ -370,6 +374,9 @@ private struct PlaylistActions: View {
                 Button("Undo Membership Edit", systemImage: "arrow.uturn.backward", action: library.undoMembership)
             }
             Button("Duplicate Playlist…", systemImage: "plus.square.on.square") { duplicating = true }
+            if !playlist.entries.isEmpty {
+                Button("Export Playlist…", systemImage: "square.and.arrow.up") { exporting = true }
+            }
             PinAction(target: .playlist(playlist.id))
             if !library.folders.isEmpty { Button("Move to Folder…", systemImage: "folder") { moving = true } }
             Button("Rename Playlist…", systemImage: "pencil") {
@@ -382,6 +389,7 @@ private struct PlaylistActions: View {
         }
         .accessibilityLabel("Actions for \(playlist.name)")
         .sheet(isPresented: $duplicating) { CombinePlaylistsView(folderID: playlist.folderID, original: playlist) }
+        .sheet(isPresented: $exporting) { PlaylistExportView(playlist: playlist) }
         .sheet(isPresented: $moving) {
             FolderMovePicker(currentParent: playlist.folderID) { library.movePlaylist(playlist.id, toFolder: $0) }
         }

@@ -82,7 +82,7 @@ class ScopeTests(unittest.TestCase):
         self.assertCountEqual(sources(core), expected)
         self.assertCountEqual(
             [path.name for path in sources(smoke)],
-            ["AudioImport.swift", "BackupFiles.swift", "LocalLyrics.swift", "NowPlayingArtwork.swift",
+            ["AudioImport.swift", "SelectedFileRead.swift", "PlaylistFiles.swift", "BackupFiles.swift", "LocalLyrics.swift", "NowPlayingArtwork.swift",
              "check_native_import.swift"],
         )
 
