@@ -81,6 +81,23 @@ import Testing
     #expect(valid.timedLines.map(\.milliseconds) == [62_010, 62_100])
 }
 
+@Test func lyricsBoundExpandedDisplayTextBeforeRepeatingTimestampRows() throws {
+    let overlong = String(repeating: "x", count: 8 * 1024 + 1)
+    #expect(throws: LyricsError.tooLarge) { try LyricsDocument(text: overlong) }
+    #expect(throws: LyricsError.tooLarge) { try LyricsDocument(text: "[00:01]" + overlong) }
+
+    let row = String(repeating: "x", count: 8 * 1024)
+    let boundary = String(repeating: "[00:01]", count: 128) + row
+    let allowed = try LyricsDocument(text: boundary)
+    #expect(allowed.timedLines.count == 128)
+    #expect(allowed.timedLines.reduce(0) { $0 + $1.text.utf8.count } == 1024 * 1024)
+    // Both inputs are far below the input and timestamp-count limits. Only the expanded text differs.
+    #expect(boundary.utf8.count < LyricsDocument.maxBytes)
+    #expect(throws: LyricsError.tooLarge) {
+        try LyricsDocument(text: String(repeating: "[00:01]", count: 129) + row)
+    }
+}
+
 @Test func lyricsSidecarsRoundTripReplaceAndDeleteOnlyTheirOwnedCopies() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }

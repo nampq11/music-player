@@ -7,7 +7,8 @@ public enum LyricsError: LocalizedError, Equatable {
         switch self {
         case .empty: "This file contains no lyric text."
         case .unsupportedEncoding: "Use a UTF-8 or BOM-marked UTF-16 lyric file."
-        case .tooLarge: "Lyrics exceed the limit of 256 KiB, 4,096 lines or 8,192 timestamps."
+        case .tooLarge:
+            "Lyrics exceed 256 KiB input, 8 KiB per line, 4,096 lines, 8,192 timestamps or 1 MiB of displayed text."
         case .unsupportedFile: "Choose a local .lrc lyric file."
         case .unsafeFile: "This lyric file is not a readable regular local file."
         }
@@ -24,6 +25,8 @@ public struct LyricsDocument: Equatable, Sendable {
     public static let maxBytes = 256 * 1024
     private static let maxLines = 4096
     private static let maxCues = 8192
+    private static let maxLineBytes = 8 * 1024
+    private static let maxDisplayedBytes = 1024 * 1024
     let originalBytes: Data
     public let timedLines: [TimedLine]
     public let untimedLines: [String]
@@ -40,6 +43,7 @@ public struct LyricsDocument: Equatable, Sendable {
         let lines = normalized.components(separatedBy: "\n")
         guard lines.count <= Self.maxLines else { throw LyricsError.tooLarge }
         var offset = 0
+        var displayedBytes = 0
         var cues: [TimedLine] = []
         var plain: [String] = []
         for line in lines {
@@ -59,6 +63,14 @@ public struct LyricsDocument: Equatable, Sendable {
                 times.append(milliseconds)
                 remainder = remainder[remainder.index(after: end)...]
             }
+            // Repeated timestamps expand one source line into many rendered rows.
+            // Bound both one row and total display text before copying the cues.
+            let byteCount = times.isEmpty ? line.utf8.count : remainder.utf8.count
+            let count = max(1, times.count)
+            guard byteCount <= Self.maxLineBytes,
+                byteCount * count <= Self.maxDisplayedBytes - displayedBytes
+            else { throw LyricsError.tooLarge }
+            displayedBytes += byteCount * count
             if times.isEmpty {
                 plain.append(line)
             } else {

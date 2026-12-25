@@ -108,6 +108,12 @@ struct NativeImportCheck {
         let selection = root.appendingPathComponent("Selected.lrc")
         let fileBytes = Data("[00:00.10]Fixture value 9".utf8)
         try fileBytes.write(to: selection)
+        let link = root.appendingPathComponent("Linked.lrc")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: selection)
+        do {
+            _ = try await LocalLyrics.readSelection(link)
+            throw Failure.mismatch("a selected lyric link was accepted")
+        } catch LyricsError.unsafeFile {}
         let imported = try await LocalLyrics.readSelection(selection)
         try storage.saveLyrics(imported, for: track.id)
         guard case .imported(let restored) = await LocalLyrics.load(for: track, from: storage) else {

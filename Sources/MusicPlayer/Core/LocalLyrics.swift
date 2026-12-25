@@ -65,6 +65,12 @@ enum LocalLyrics: Sendable {
         }
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        // A coordinator may resolve a link to its target. Check the original selection
+        // while scoped, then validate the coordinated readable URL again before reading.
+        let values = try URL(fileURLWithPath: source.path).resourceValues(forKeys: [
+            .isRegularFileKey, .isSymbolicLinkKey,
+        ])
+        guard values.isRegularFile == true, values.isSymbolicLink == false else { throw LyricsError.unsafeFile }
         var coordinatorError: NSError?
         var result: Result<LyricsDocument, Error>?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinatorError) { readable in

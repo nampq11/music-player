@@ -13,7 +13,7 @@ struct LyricsView: View {
     @State private var pickerTrack: UUID?
     @State private var showingPicker = false
     @State private var importing = false
-    @State private var removingTrack: UUID?
+    @State private var removingTrack: Track?
 
     private struct Request: Equatable {
         let id: UUID?
@@ -63,7 +63,7 @@ struct LyricsView: View {
                         }
                         if content?.hasImportedFile == true {
                             Button("Remove Imported Lyrics…", systemImage: "trash", role: .destructive) {
-                                removingTrack = track.id
+                                removingTrack = track
                             }
                         }
                     } label: {
@@ -98,18 +98,19 @@ struct LyricsView: View {
             "Remove Imported Lyrics?",
             isPresented: Binding(get: { removingTrack != nil }, set: { if !$0 { removingTrack = nil } }),
             titleVisibility: .visible, presenting: removingTrack
-        ) { id in
+        ) { target in
             Button("Remove Lyrics File", role: .destructive) {
                 do {
-                    try library.removeImportedLyrics(for: id)
+                    try library.removeImportedLyrics(for: target.id)
                     revision = UUID()
                 } catch {
                     library.errorMessage = error.localizedDescription
                 }
             }
-        } message: { _ in
+        } message: { target in
             Text(
-                "The app’s lyric copy will be removed. Embedded lyrics and the original files in Files will stay unchanged."
+                verbatim:
+                    "The app’s lyric copy for “\(target.title)” will be removed. Embedded lyrics and the original files in Files will stay unchanged."
             )
         }
     }
