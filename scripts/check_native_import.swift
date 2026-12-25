@@ -309,6 +309,21 @@ struct NativeImportCheck {
         let files = try manager.contentsOfDirectory(at: storage.music, includingPropertiesForKeys: nil)
         try require(files.map(\.lastPathComponent) == [track.fileName], "no leaked failed/duplicate copies")
         try require(try storage.load().tracks == [track], "catalog reload")
+
+        var queue = PlaybackQueue()
+        queue.startCollection([track, track], shuffled: true)
+        queue.selectEntry(queue.entries[1].id)
+        let expected = queue
+        let position = track.duration / 2
+        guard let bookmark = PlaybackBookmark(beforeEditing: queue, position: position),
+            queue.clearKeepingCurrent(ifMatching: expected)
+        else { throw Failure.mismatch("queue edit snapshot") }
+        let recovered = try await bookmark.recoverQueue(using: catalog.tracks, in: storage, excluding: [])
+        try require(
+            recovered.queue.entries == expected.entries && recovered.queue.currentEntryID == expected.currentEntryID
+                && recovered.queue.isShuffled && recovered.position == position && recovered.missingOccurrences == 0,
+            "queue recovery of both occurrences of an imported silent file")
+        try require(try Data(contentsOf: source) == bytes, "queue recovery did not rewrite the original")
         try catalog.remove(track.id)
         try storage.save(catalog)
         try storage.discard(track)

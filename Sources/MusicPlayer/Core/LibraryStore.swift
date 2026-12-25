@@ -57,6 +57,15 @@ final class LibraryStore {
         return url
     }
 
+    func recoverQueue(_ bookmark: PlaybackBookmark, excluding unavailable: Set<UUID>) async throws
+        -> (queue: PlaybackQueue, position: Double, missingOccurrences: Int, validatedTracks: [Track])
+    {
+        guard let storage else { throw CatalogError.invalidIndex }
+        let snapshot = tracks
+        let result = try await bookmark.recoverQueue(using: snapshot, in: storage, excluding: unavailable)
+        return (result.queue, result.position, result.missingOccurrences, snapshot)
+    }
+
     func songs(in playlists: [Playlist]) -> [Track] {
         let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
         return playlists.flatMap { playlist in playlist.trackIDs.compactMap { byID[$0] } }

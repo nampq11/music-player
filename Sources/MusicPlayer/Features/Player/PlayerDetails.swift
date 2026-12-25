@@ -67,6 +67,7 @@ struct PlaybackQueueView: View {
             }
         }
         .navigationTitle("Queue")
+        .modifier(QueueUndoToolbar())
         .toolbar {
             if playback.queue.currentEntryID != nil {
                 ToolbarItem(placement: .topBarTrailing) {

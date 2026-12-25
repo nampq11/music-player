@@ -270,6 +270,35 @@ public struct PlaybackBookmark: Codable, Equatable, Sendable {
         seconds = position.isFinite ? max(0, position) : 0
     }
 
+    /// Undo holds at most one session-only, identity-only bookmark. Larger edits need explicit confirmation.
+    public static let undoEntryLimit = 10_000
+
+    public init?(beforeEditing queue: PlaybackQueue, position: Double) {
+        guard !queue.entries.isEmpty, queue.entries.count <= Self.undoEntryLimit else { return nil }
+        self.init(queue: queue, position: position)
+    }
+
+    /// Validate only referenced files, once per catalog identity, without blocking transport or opening media.
+    @concurrent
+    public func recoverQueue(using tracks: [Track], in storage: LibraryStorage, excluding unavailable: Set<UUID>)
+        async throws -> (queue: PlaybackQueue, position: Double, missingOccurrences: Int)
+    {
+        guard !entries.isEmpty, entries.count <= Self.undoEntryLimit else { throw CatalogError.invalidIndex }
+        try LibraryStorage.requireDirectory(storage.root)
+        try LibraryStorage.requireDirectory(storage.music)
+        let wanted = Set(entries.lazy.map(\.trackID)).subtracting(unavailable)
+        var readable: [Track] = []
+        for track in tracks {
+            try Task.checkCancellation()
+            guard wanted.contains(track.id), let url = storage.readableAudioURL(for: track),
+                FileManager.default.isReadableFile(atPath: url.path)
+            else { continue }
+            readable.append(track)
+        }
+        let result = try restore(using: readable)
+        return (result.queue, result.position, entries.count - result.queue.entries.count)
+    }
+
     public func restore(using tracks: [Track], progress: PlaybackProgress? = nil) throws
         -> (queue: PlaybackQueue, position: Double, requiresSnapshot: Bool)
     {

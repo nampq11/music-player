@@ -293,6 +293,7 @@ struct PlaylistDetail: View {
                 }
             }
             .navigationTitle(playlist.name)
+            .modifier(QueueUndoToolbar())
             .navigationBarTitleDisplayMode(.inline)
         } else {
             ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list")

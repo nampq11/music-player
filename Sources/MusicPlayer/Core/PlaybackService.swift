@@ -20,6 +20,27 @@ final class PlaybackService {
     var autoplaySuspended: Bool { queue.autoplaySuspended }
     var errorMessage: String?
 
+    fileprivate enum QueueEdit {
+        case collection([Track], shuffled: Bool)
+        case selection(offset: Int, in: [Track])
+        case remove(Set<UUID>)
+        case clear(PlaybackQueue)
+        case move(IndexSet, to: Int)
+    }
+
+    struct LargeQueueEdit {
+        fileprivate let token = UUID()
+        fileprivate let action: QueueEdit
+    }
+
+    private(set) var largeQueueEdit: LargeQueueEdit?
+    // SwiftUI can dismiss the sheet before running its button action. Validate its captured request independently.
+    @ObservationIgnored private var validLargeEditToken: UUID?
+    private var queueUndo: PlaybackBookmark?
+    private var undoTask: Task<Void, Never>?
+    var undoID: UUID? { queueUndo?.generation }
+    var isRecoveringQueue: Bool { undoTask != nil }
+
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private let bindings = PlaybackBindings()
     @ObservationIgnored private var resolveURL: (@MainActor (Track) -> URL?)?
@@ -89,23 +110,13 @@ final class PlaybackService {
     }
 
     func playCollection(_ tracks: [Track], shuffled: Bool) {
-        let policy = policyForNewOrder(shuffled)
-        guard queue.startCollection(tracks, shuffled: shuffled, policy: policy) != nil else {
-            if shuffled, !tracks.isEmpty {
-                errorMessage = "No songs are eligible for this shuffle. You can still choose a song to play."
-            }
-            return
-        }
-        resetAutoplaySession()
-        checkpointQueueChange(loadPlaying: true)
+        guard !tracks.isEmpty else { return }
+        editQueue(.collection(tracks, shuffled: shuffled))
     }
 
     func select(_ track: Track, from tracks: [Track]) {
-        guard tracks.contains(where: { $0.id == track.id }) else { return }
-        resetAutoplaySession()
-        let policy = policyForNewOrder(queue.isShuffled)
-        queue.replace(with: tracks, startingAt: track.id, policy: policy)
-        checkpointQueueChange(loadPlaying: true)
+        guard let offset = tracks.firstIndex(where: { $0.id == track.id }) else { return }
+        editQueue(.selection(offset: offset, in: tracks))
     }
 
     func selectEntry(_ id: UUID) {
@@ -122,33 +133,127 @@ final class PlaybackService {
         checkpointQueueChange(loadPlaying: wasEmpty ? false : nil)
     }
 
-    // One call is one checkpoint and one item load, so pass a whole multi-selection together.
-    func removeEntries(_ ids: [UUID]) {
-        let old = queue.currentEntryID
-        let count = queue.entries.count
-        if autoplayEnabled {
-            let removed = Set(ids)
-            skippedForAutoplay.formUnion(queue.entries.lazy.filter { removed.contains($0.id) }.map { $0.track.id })
-        }
-        for id in ids { queue.removeEntry(id) }
-        guard queue.entries.count != count else { return }
-        checkpointQueueChange(loadPlaying: old != queue.currentEntryID ? playbackRequested : nil)
+    func removeEntries(_ ids: [UUID]) { editQueue(.remove(Set(ids))) }
+    func clearQueue(confirmed: PlaybackQueue) { editQueue(.clear(confirmed)) }
+    func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        editQueue(.move(offsets, to: destination))
     }
 
-    func clearQueue(confirmed: PlaybackQueue) {
-        let suspended = queue.autoplaySuspended
-        guard queue.clearKeepingCurrent(ifMatching: confirmed) else {
-            errorMessage = "The queue changed. Review it again before clearing."
+    func dismissLargeQueueEdit() { largeQueueEdit = nil }
+
+    func cancelLargeQueueEdit() {
+        validLargeEditToken = nil
+        largeQueueEdit = nil
+    }
+
+    func confirmLargeQueueEdit(_ edit: LargeQueueEdit, using library: LibraryStore) {
+        guard validLargeEditToken == edit.token else { return }
+        cancelLargeQueueEdit()
+        switch edit.action {
+        case .collection(let tracks, _), .selection(_, let tracks):
+            let available = Set(library.tracks.lazy.map(\.id))
+            guard tracks.allSatisfy({ available.contains($0.id) }) else {
+                errorMessage = "The library changed. Choose the songs again."
+                return
+            }
+        case .remove, .clear, .move: break
+        }
+        editQueue(edit.action, confirmedLargeEdit: true)
+    }
+
+    private func editQueue(_ edit: QueueEdit, confirmedLargeEdit: Bool = false) {
+        if queue.entries.count > PlaybackBookmark.undoEntryLimit && !confirmedLargeEdit {
+            let request = LargeQueueEdit(action: edit)
+            validLargeEditToken = request.token
+            largeQueueEdit = request
             return
         }
-        if confirmed.entries.count > 1 || suspended != queue.autoplaySuspended { checkpointQueueChange() }
+        let clock = pendingSeek ?? player.currentTime().seconds
+        let undo = PlaybackBookmark(beforeEditing: queue, position: clock.isFinite ? clock : position)
+        let loadPlaying: Bool?
+        switch edit {
+        case .collection(let tracks, let shuffled):
+            let policy = policyForNewOrder(shuffled)
+            guard queue.startCollection(tracks, shuffled: shuffled, policy: policy) != nil else {
+                errorMessage = "No songs are eligible for this shuffle. You can still choose a song to play."
+                return
+            }
+            resetAutoplaySession()
+            loadPlaying = true
+        case .selection(let offset, let tracks):
+            let policy = policyForNewOrder(queue.isShuffled)
+            queue.replace(with: tracks, startingAt: tracks[offset].id, policy: policy)
+            resetAutoplaySession()
+            loadPlaying = true
+        case .remove(let ids):
+            let matches = queue.entries.filter { ids.contains($0.id) }
+            guard !matches.isEmpty else { return }
+            let old = queue.currentEntryID
+            if autoplayEnabled { skippedForAutoplay.formUnion(matches.lazy.map { $0.track.id }) }
+            for entry in matches { queue.removeEntry(entry.id) }
+            loadPlaying = old != queue.currentEntryID ? playbackRequested : nil
+        case .clear(let confirmed):
+            let suspended = queue.autoplaySuspended
+            guard queue.clearKeepingCurrent(ifMatching: confirmed) else {
+                errorMessage = "The queue changed. Review it again before clearing."
+                return
+            }
+            guard confirmed.entries.count > 1 || suspended != queue.autoplaySuspended else { return }
+            loadPlaying = nil
+        case .move(let offsets, let destination):
+            let previous = queue.entries
+            queue.move(fromOffsets: offsets, toOffset: destination)
+            guard queue.entries != previous else { return }
+            loadPlaying = nil
+        }
+        checkpointQueueChange(loadPlaying: loadPlaying, undo: undo)
     }
 
-    func moveQueue(fromOffsets offsets: IndexSet, toOffset destination: Int) {
-        let previous = queue.entries
-        queue.move(fromOffsets: offsets, toOffset: destination)
-        guard queue.entries != previous else { return }
-        checkpointQueueChange()
+    private func setQueueUndo(_ bookmark: PlaybackBookmark?) {
+        cancelLargeQueueEdit()
+        undoTask?.cancel()
+        undoTask = nil
+        queueUndo = bookmark
+    }
+
+    func undoQueueEdit(_ id: UUID, using library: LibraryStore) {
+        guard let bookmark = queueUndo, bookmark.generation == id, undoTask == nil else { return }
+        let unavailable = unavailableTrackIDs
+        undoTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if undoID == id { undoTask = nil } }
+            do {
+                let saved = try await library.recoverQueue(bookmark, excluding: unavailable)
+                guard !Task.isCancelled, undoID == id else { return }
+                // Check immediately before the synchronous commit, not in the worker or a later SwiftUI callback.
+                guard saved.validatedTracks == library.tracks, unavailable == unavailableTrackIDs else {
+                    errorMessage = "Song availability changed. Try Undo again."
+                    return
+                }
+                guard saved.queue.currentEntryID != nil else {
+                    setQueueUndo(nil)
+                    errorMessage = "None of the previous songs are available. Your current queue was not changed."
+                    return
+                }
+                guard let checkpointStore else { throw CatalogError.invalidIndex }
+                // Commit a fresh generation first. A failed write or stale position sidecar cannot replace live state.
+                savedGeneration = try checkpointStore.saveQueue(saved.queue, position: saved.position)
+                queueDirty = false
+                positionDirty = false
+                setQueueUndo(nil)
+                queue = saved.queue
+                if saved.missingOccurrences > 0 {
+                    errorMessage =
+                        "Queue restored paused. Unavailable queue entries skipped: \(saved.missingOccurrences)."
+                }
+                loadCurrent(playing: false, at: saved.position)
+                bindings.publish(self)
+            } catch {
+                guard !Task.isCancelled, undoID == id else { return }
+                errorMessage =
+                    "The previous queue could not be restored. Check your library and storage, then try Undo again."
+            }
+        }
     }
 
     func toggleShuffle() {
@@ -175,6 +280,8 @@ final class PlaybackService {
     }
 
     func reconcile(with tracks: [Track]) {
+        // A delayed oversized edit must not act on a projection from a different catalog.
+        cancelLargeQueueEdit()
         if !unavailableTrackIDs.isEmpty {
             unavailableTrackIDs.formIntersection(tracks.lazy.map(\.id))
         }
@@ -212,6 +319,7 @@ final class PlaybackService {
 
     private func startCurrentPlayback() {
         guard currentTrack != nil else { return }
+        setQueueUndo(nil)
         cancelAutoplaySelection()
         if !hasPlayableItem {
             loadCurrent(playing: true, at: position)
@@ -245,6 +353,7 @@ final class PlaybackService {
 
     func seek(to seconds: Double) {
         guard hasPlayableItem, seconds.isFinite else { return }
+        setQueueUndo(nil)
         cancelAutoplaySelection()
         suspendListeningInterval()
         position = max(0, min(seconds, duration))
@@ -311,7 +420,8 @@ final class PlaybackService {
         }
     }
 
-    private func checkpointQueueChange(loadPlaying: Bool? = nil) {
+    private func checkpointQueueChange(loadPlaying: Bool? = nil, undo: PlaybackBookmark? = nil) {
+        setQueueUndo(undo)
         // Mark dirty before replacing the item: a failed load may itself save when pausing.
         queueDirty = true
         if let loadPlaying { loadCurrent(playing: loadPlaying) }
@@ -514,6 +624,7 @@ final class PlaybackService {
     }
 
     func setAutoplay(_ enabled: Bool) {
+        setQueueUndo(nil)
         let selectingAtEnd = autoplayTicket != nil
         autoplayEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "localAutoplay")
