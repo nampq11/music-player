@@ -103,16 +103,26 @@ def check_preview(image: Path) -> None:
     # The selected fixture sorts first, outside the region occupied by the mini player.
     if "a quiet orbit" not in " ".join(words).casefold():
         raise ValueError(f"Missing mini player title in bottom quarter of {image.name}")
-    upper = " ".join(
-        row["text"] for row in rows
+    upper_rows = [
+        row for row in rows
         if row["level"] == "5" and int(row["top"]) < int(rows[0]["height"]) / 2
-    ).casefold()
+    ]
+    upper = " ".join(row["text"] for row in upper_rows).casefold()
     for action in ("play", "shuffle"):
         if not re.search(rf"\b{action}\s+all\b", upper):
             raise ValueError(f"Missing {action.title()} All in Library header of {image.name}")
-    for category in ("songs", "albums", "artists"):
-        if not re.search(rf"\b{category}\b", upper):
-            raise ValueError(f"Missing {category.title()} category in Library header of {image.name}")
+    # The search placeholder contains the same words. Require the actual three
+    # title-case category labels in one left-to-right horizontal row.
+    categories = []
+    for label in ("Songs", "Albums", "Artists"):
+        category = next((row for row in upper_rows if row["text"] == label), None)
+        if category is None:
+            raise ValueError(f"Missing {label} category in Library header of {image.name}")
+        categories.append(category)
+    tops = [int(row["top"]) for row in categories]
+    lefts = [int(row["left"]) for row in categories]
+    if max(tops) - min(tops) > max(int(row["height"]) for row in categories) or not lefts[0] < lefts[1] < lefts[2]:
+        raise ValueError(f"Library categories are not a horizontal row in {image.name}")
     if not re.search(r"\bpins\b", upper) or "quiet studies" not in upper:
         raise ValueError(f"Missing pinned collection in Library header of {image.name}")
     print(f"Verified Library categories, pinned collection, collection actions and paused mini player in {image.name}.")

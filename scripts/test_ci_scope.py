@@ -1,4 +1,4 @@
-"""Regression tests for CI scope rules and real Git diff behavior."""
+"""Regression tests for CI scope, merge and preview gates."""
 
 import os
 from pathlib import Path
@@ -6,8 +6,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ci_scope import changed_paths, classify, gate_failures
+from check_source import check_preview
 
 
 class ScopeTests(unittest.TestCase):
@@ -148,6 +150,35 @@ class ScopeTests(unittest.TestCase):
                         self.assertEqual(classify(changed_paths(event, before, head)), (True, True))
             finally:
                 os.chdir(original)
+
+
+class PreviewGateTests(unittest.TestCase):
+    def test_search_placeholder_cannot_pass_as_library_categories(self):
+        def word(text, left, top):
+            return f"5\t{left}\t{top}\t120\t30\t{text}"
+
+        header = "level\tleft\ttop\twidth\theight\ttext"
+        geometry = "1\t0\t0\t1000\t2000\t"
+        fixture = [
+            word("Songs,", 100, 120), word("albums,", 250, 120), word("artists", 400, 120),
+            word("Pins", 40, 300), word("Quiet", 40, 350), word("Studies", 180, 350),
+            word("Play", 40, 500), word("All", 180, 500), word("Shuffle", 320, 500), word("All", 500, 500),
+            word("A", 100, 1800), word("Quiet", 180, 1800), word("Orbit", 320, 1800),
+        ]
+        categories = [word("Songs", 40, 210), word("Albums", 240, 210), word("Artists", 440, 210)]
+        for displayed, valid in (
+            ([], False),
+            ([word("Songs", 40, 210), word("Albums", 240, 260), word("Artists", 440, 210)], False),
+            (categories, True),
+        ):
+            with self.subTest(valid=valid, categories=displayed):
+                tsv = "\n".join([header, geometry, *fixture, *displayed])
+                with patch("check_source.subprocess.check_output", return_value=tsv):
+                    if valid:
+                        check_preview(Path("synthetic-library.png"))
+                    else:
+                        with self.assertRaises(ValueError):
+                            check_preview(Path("synthetic-library.png"))
 
 
 if __name__ == "__main__":

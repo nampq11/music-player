@@ -35,11 +35,14 @@ struct LibraryBrowser: View {
     private var section: LibrarySection { selectedSection ?? display.defaultSection }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            if !library.tracks.isEmpty {
+                browsePicker.padding(.horizontal, 18)
+            }
+            if display.showsPins && !library.pins.isEmpty {
+                LibraryPinsStrip { destination = .pins }
+            }
             if library.tracks.isEmpty {
-                if display.showsPins && !library.pins.isEmpty {
-                    LibraryPinsStrip { destination = .pins }
-                }
                 ContentUnavailableView {
                     Label("Your library is empty", systemImage: "music.note")
                 } description: {
@@ -50,20 +53,14 @@ struct LibraryBrowser: View {
                         .disabled(library.isImporting)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    browsePicker.padding(.horizontal, 18)
-                    if display.showsPins && !library.pins.isEmpty {
-                        LibraryPinsStrip { destination = .pins }
-                    }
-                    CollectionPlaybackControls(collection: section.rawValue, compact: true) { tracksInSection }
-                        .padding(.horizontal, 18)
-                    switch section {
-                    case .songs:
-                        List { SongRows(tracks: library.songOrder.sorted(library.tracks)) }
-                            .listStyle(.plain)
-                    case .albums: albumBrowser
-                    case .artists: artistList
-                    }
+                CollectionPlaybackControls(collection: section.rawValue, compact: true) { tracksInSection }
+                    .padding(.horizontal, 18)
+                switch section {
+                case .songs:
+                    List { SongRows(tracks: library.songOrder.sorted(library.tracks)) }
+                        .listStyle(.plain)
+                case .albums: albumBrowser
+                case .artists: artistList
                 }
             }
         }
@@ -114,38 +111,44 @@ struct LibraryBrowser: View {
     }
 
     @ViewBuilder private var browsePicker: some View {
+        let menu = Picker("Browse library", selection: Binding(get: { section }, set: { selectedSection = $0 })) {
+            ForEach(LibrarySection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.menu)
         if typeSize.isAccessibilitySize {
-            Picker("Browse library", selection: Binding(get: { section }, set: { selectedSection = $0 })) {
-                ForEach(LibrarySection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.menu)
+            menu
         } else {
-            HStack(spacing: 24) {
-                ForEach(LibrarySection.allCases, id: \.self) { category in
-                    Button {
-                        selectedSection = category
-                    } label: {
-                        Text(category.rawValue)
-                            .font(.subheadline.weight(section == category ? .semibold : .medium))
-                            .foregroundStyle(
-                                section == category ? AnyShapeStyle(TintShapeStyle()) : AnyShapeStyle(Color.secondary)
-                            )
-                            .frame(minWidth: 44, minHeight: 44)
-                            .overlay(alignment: .bottom) {
-                                Rectangle()
-                                    .fill(.tint)
-                                    .frame(height: section == category ? 2 : 0)
-                            }
-                            .contentShape(Rectangle())
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 24) {
+                    ForEach(LibrarySection.allCases, id: \.self) { category in
+                        Button {
+                            selectedSection = category
+                        } label: {
+                            Text(category.rawValue)
+                                .font(.subheadline.weight(section == category ? .semibold : .medium))
+                                .foregroundStyle(
+                                    section == category
+                                        ? AnyShapeStyle(TintShapeStyle()) : AnyShapeStyle(Color.secondary)
+                                )
+                                .frame(minWidth: 44, minHeight: 44)
+                                .overlay(alignment: .bottom) {
+                                    Rectangle()
+                                        .fill(.tint)
+                                        .frame(height: section == category ? 2 : 0)
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(section == category ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(section == category ? .isSelected : [])
                 }
-                Spacer(minLength: 0)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Browse library")
+                menu
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Browse library")
         }
     }
 

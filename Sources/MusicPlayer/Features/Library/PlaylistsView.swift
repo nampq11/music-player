@@ -57,6 +57,7 @@ struct PlaylistsView: View {
         let visible = library.playlists.filter { $0.folderID == folderID }
         let children = library.folders.filter { $0.parentID == folderID }
         let pinned = folderID == nil && display.showsPins ? pinnedPlaylists : []
+        let artwork = display.showsArtwork ? playlistArtwork(in: visible + pinned) : [:]
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if folderID == nil {
@@ -72,7 +73,7 @@ struct PlaylistsView: View {
                             .foregroundStyle(.secondary)
                             .accessibilityAddTraits(.isHeader)
                             .padding(.bottom, 6)
-                        playlistRows(pinned)
+                        playlistRows(pinned, artwork: artwork)
                         Spacer().frame(height: 16)
                     }
                     Text("All Playlists")
@@ -87,7 +88,7 @@ struct PlaylistsView: View {
                     }
                 }
                 PlaylistFolderRows(parentID: folderID, folders: children)
-                playlistRows(visible)
+                playlistRows(visible, artwork: artwork)
                 if children.isEmpty && visible.isEmpty {
                     Button {
                         beginCreating()
@@ -119,11 +120,13 @@ struct PlaylistsView: View {
     }
 
     private var pinnedPlaylists: [Playlist] {
-        let byID = Dictionary(uniqueKeysWithValues: library.playlists.map { ($0.id, $0) })
-        return library.pins.compactMap { pin in
+        let ids = library.pins.compactMap { pin -> UUID? in
             guard case .playlist(let id) = pin.target else { return nil }
-            return byID[id]
+            return id
         }
+        guard !ids.isEmpty else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: library.playlists.map { ($0.id, $0) })
+        return ids.compactMap { byID[$0] }
     }
 
     private var savedCollections: some View {
@@ -168,10 +171,8 @@ struct PlaylistsView: View {
         }
     }
 
-    private func playlistRows(_ playlists: [Playlist]) -> some View {
-        // Only look for real stored covers when they are visible.
-        let artwork = display.showsArtwork ? playlistArtwork(in: playlists) : [:]
-        return ForEach(playlists) { playlist in
+    private func playlistRows(_ playlists: [Playlist], artwork: [UUID: Track]) -> some View {
+        ForEach(playlists) { playlist in
             HStack(spacing: 4) {
                 NavigationLink {
                     PlaylistDetail(id: playlist.id)

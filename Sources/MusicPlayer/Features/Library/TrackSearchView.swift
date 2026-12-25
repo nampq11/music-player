@@ -288,6 +288,7 @@ struct ScopedTrackSearch<Content: View>: View {
             content(query, result.scopes)
         }
         .searchable(text: $text, prompt: membership ? "Find songs to add" : "Find in this collection")
+        .submitScope()
     }
 }
 

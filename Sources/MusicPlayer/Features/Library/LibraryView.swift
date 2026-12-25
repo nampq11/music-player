@@ -131,10 +131,11 @@ struct LibraryRootTitle: ViewModifier {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @ViewBuilder func body(content: Content) -> some View {
+        let titled = content.navigationTitle(title)
         if #available(iOS 26.0, *), !typeSize.isAccessibilitySize {
-            content.navigationTitle(title).toolbarTitleDisplayMode(.inlineLarge)
+            titled.toolbarTitleDisplayMode(.inlineLarge)
         } else {
-            content.navigationTitle(title).navigationBarTitleDisplayMode(.large)
+            titled.navigationBarTitleDisplayMode(.large)
         }
     }
 }
