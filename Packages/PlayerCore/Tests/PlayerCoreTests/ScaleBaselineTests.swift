@@ -6,16 +6,18 @@ import Testing
 @Test func metadataScaleBaseline() throws {
     let count = try #require(Int(ProcessInfo.processInfo.environment["FERMATA_BENCHMARK_TRACKS"] ?? "100"))
     try #require([100, 1_000, 10_000].contains(count))
-    let collecting = count > 100
+    let reportTimings = count > 100
+    let albumCount = count / 10
     let tracks = try (0..<count).map { index -> Track in
         let id = try #require(UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", index)))
-        let album = index % (count / 10)
-        let number = 10 - index / (count / 10)
+        let album = index % albumCount
+        let trackNumber = 10 - index / albumCount
         return Track(
             id: id, fileName: "\(id).wav", title: "\(index.isMultiple(of: 10) ? "Marker" : "Song") \(index)",
             artist: "Artist \(album % 10)", album: "Album \(album)", duration: 180, format: "WAV",
             byteCount: 15_876_044,
-            sampleRate: 44_100, codec: "lpcm", channels: 1, bitDepth: 16, albumTags: AlbumTags(track: UInt16(number)))
+            sampleRate: 44_100, codec: "lpcm", channels: 1, bitDepth: 16,
+            albumTags: AlbumTags(track: UInt16(trackNumber)))
     }
     let catalog = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(tracks))
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -30,14 +32,14 @@ import Testing
         _ name: String, run: () throws -> Value, check: (Value) throws -> Void = { _ in }
     ) throws {
         var samples: [Duration] = []
-        for iteration in (collecting ? -3 : 0)..<(collecting ? 25 : 1) {
+        for iteration in reportTimings ? -3..<25 : 0..<1 {
             let start = ContinuousClock.now
             let value = try run()
             let elapsed = start.duration(to: .now)
             try check(value)
             if iteration >= 0 { samples.append(elapsed) }
         }
-        guard collecting else { return }
+        guard reportTimings else { return }
         samples.sort()
         // Nearest-rank median and p95, not the maximum of a small sample.
         func milliseconds(at percentile: Int) -> Double {
@@ -85,7 +87,7 @@ import Testing
         })
     let positionBytes = try Data(contentsOf: root.appendingPathComponent("playback-position.json")).count
     #expect(positionBytes <= 1024)
-    if collecting {
+    if reportTimings {
         let catalogBytes = try storage.index.resourceValues(forKeys: [.fileSizeKey]).fileSize
         print("\(count) bytes catalog=\(try #require(catalogBytes)) queue=\(snapshot.count) position=\(positionBytes)")
     }
