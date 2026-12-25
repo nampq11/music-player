@@ -34,7 +34,8 @@ struct LyricsView: View {
     var body: some View {
         let track = playback.currentTrack
         let request = currentRequest
-        let content = loaded?.selection == request.selection ? loaded?.content : nil
+        let occurrence = playback.queue.currentEntryID
+        let content = loaded.flatMap { $0.selection == request.selection ? $0.content : nil }
         Group {
             if let track {
                 VStack(spacing: 0) {
@@ -45,7 +46,7 @@ struct LyricsView: View {
                     .padding()
                     .accessibilityElement(children: .combine)
                     if let content {
-                        presentation(content)
+                        presentation(content, request: request, occurrence: occurrence)
                             .id(track.id)
                     } else {
                         ProgressView("Reading local lyrics…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -122,14 +123,20 @@ struct LyricsView: View {
     }
 
     @ViewBuilder
-    private func presentation(_ content: LocalLyrics) -> some View {
+    private func presentation(_ content: LocalLyrics, request: Request, occurrence: UUID?) -> some View {
         switch content {
         case .imported(let document), .embedded(let document):
             VStack(spacing: 0) {
                 Text(content.hasImportedFile ? "Imported lyric file" : "Embedded in this audio file")
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.bottom, 8)
-                LyricsTextView(document: document)
+                LyricsTextView(document: document) { seconds in
+                    // The user may tap as the queue advances or a lyric file is replaced.
+                    guard request.active, currentRequest == request, let occurrence,
+                        playback.queue.currentEntryID == occurrence
+                    else { return }
+                    playback.seek(to: seconds)
+                }
             }
         case .unavailable:
             ContentUnavailableView(
@@ -184,6 +191,7 @@ struct LyricsView: View {
 
 private struct LyricsTextView: View {
     let document: LyricsDocument
+    let seek: (Double) -> Void
     @Environment(PlaybackService.self) private var playback
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var followsPlayback = true
@@ -201,23 +209,46 @@ private struct LyricsTextView: View {
         }
     }
 
+    @ViewBuilder
+    private func timedRow(_ line: LyricsDocument.TimedLine, active: Bool) -> some View {
+        let highlighted = active && line.hasDisplayText
+        let label = Text(verbatim: line.text)
+            .font(.title3)
+            .fontWeight(highlighted ? .semibold : .regular)
+            .foregroundStyle(highlighted ? Color.primary : Color.secondary)
+        if let target = line.seekPosition(in: playback.duration) {
+            Button {
+                seek(target)
+            } label: {
+                label
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!playback.hasPlayableItem)
+            .accessibilityAddTraits(highlighted ? .isSelected : [])
+            .accessibilityHint("Seek to \(target.formatted(.number.precision(.fractionLength(0...3)))) seconds.")
+        } else {
+            label
+                .accessibilityAddTraits(highlighted ? .isSelected : [])
+                .accessibilityHidden(!line.hasDisplayText)
+        }
+    }
+
     private var timedText: some View {
         let active = document.activeRange(at: playback.position)
         return ScrollViewReader { proxy in
             VStack(spacing: 0) {
                 Toggle("Follow Playback", isOn: $followsPlayback)
                     .padding(.horizontal)
+                Text("Tap a timed line to seek.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(document.timedLines.indices, id: \.self) { index in
-                            let line = document.timedLines[index].text
-                            let highlighted = active?.contains(index) == true && !line.isEmpty
-                            Text(verbatim: line)
-                                .font(.title3)
-                                .fontWeight(highlighted ? .semibold : .regular)
-                                .foregroundStyle(highlighted ? Color.primary : Color.secondary)
-                                .accessibilityAddTraits(highlighted ? .isSelected : [])
-                                .accessibilityHidden(line.isEmpty)
+                            timedRow(document.timedLines[index], active: active?.contains(index) == true)
                                 .id(index)
                         }
                         if !document.untimedLines.isEmpty {

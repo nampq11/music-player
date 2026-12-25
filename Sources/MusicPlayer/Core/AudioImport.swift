@@ -44,8 +44,7 @@ enum AudioImport {
             // Do not let coordination resolve a symbolic-link root.
             var fresh = selection
             fresh.removeAllCachedResourceValues()
-            guard selection.isFileURL, !selection.pathComponents.contains("."),
-                !selection.pathComponents.contains(".."),
+            guard ImportSource.hasSafePath(selection),
                 let kind = try? fresh.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey]),
                 kind.isSymbolicLink == false
             else {

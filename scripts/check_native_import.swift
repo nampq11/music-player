@@ -177,6 +177,9 @@ struct NativeImportCheck {
             throw Failure.mismatch("selected local lyric file did not take precedence")
         }
         try require(restored.activeRange(at: 0.1) == 0..<1, "selected timestamp")
+        try require(
+            restored.timedLines.first?.seekPosition(in: track.duration) == min(0.1, track.duration),
+            "selected seek target")
         try storage.removeLyrics(for: track.id)
         guard case .embedded(let fallback) = await LocalLyrics.load(for: track, from: storage) else {
             throw Failure.mismatch("removing sidecar must restore the embedded fallback")
@@ -334,6 +337,57 @@ struct NativeImportCheck {
         try require(try package.resourceValues(forKeys: [.isPackageKey]).isPackage == true, "package fixture")
         try silentWAV(frames: 600).write(to: resources.appendingPathComponent("Inside.wav"))
 
+        let expectedNames = ["First.wav", "Invalid.mp3", "Renamed duplicate.wav", "Second.wav"]
+        func discoveryMismatch(_ selection: ImportSelection) -> String? {
+            let names = selection.files.map(\.url.lastPathComponent).sorted()
+            if selection.total == 6 && names == expectedNames && selection.unsupported == 1
+                && selection.failed == 1 && !selection.limitReached
+            {
+                return nil
+            }
+            return
+                "total=\(selection.total) candidates=\(names) unsupported=\(selection.unsupported) failed=\(selection.failed) limited=\(selection.limitReached)"
+        }
+        var direct = ImportSelection()
+        direct.scan(folder)
+        if let mismatch = discoveryMismatch(direct) {
+            throw Failure.mismatch("direct folder discovery: \(mismatch)")
+        }
+        let coordinated = await AudioImport.discover([folder])
+        if let mismatch = discoveryMismatch(coordinated) {
+            throw Failure.mismatch(
+                "coordinated folder discovery: \(mismatch); \(coordinatorProbe(folder, metadataOnly: true))"
+            )
+        }
+        for source in coordinated.files {
+            do { try source.validateFile(at: source.url) } catch {
+                throw Failure.mismatch(
+                    "discovered fixture validation \(source.url.lastPathComponent): \(errorType(error)); \(validationProbe(source))"
+                )
+            }
+        }
+
+        // Darwin's /var and /private/var names describe the same temporary folder. Validate both
+        // representations explicitly without relaxing containment or permitting symbolic-link descendants.
+        let alternatePath: String?
+        if folder.path.hasPrefix("/private/var/") {
+            alternatePath = String(folder.path.dropFirst("/private".count))
+        } else if folder.path.hasPrefix("/var/") {
+            alternatePath = "/private" + folder.path
+        } else {
+            alternatePath = nil
+        }
+        if let alternatePath {
+            let alternate = URL(fileURLWithPath: alternatePath, isDirectory: true)
+            let alternateFile = alternate.appendingPathComponent("First.wav")
+            for source in [ImportSource(alternateFile, folder: folder), ImportSource(first, folder: alternate)] {
+                do { try source.validateFile(at: source.url) } catch {
+                    throw Failure.mismatch(
+                        "equivalent temporary-folder path: \(errorType(error)); \(validationProbe(source))")
+                }
+            }
+        }
+
         let storage = try LibraryStorage(at: root.appendingPathComponent("Batch Library", isDirectory: true))
         var catalog = LibraryCatalog()
         func accept(_ track: Track) throws {
@@ -346,10 +400,14 @@ struct NativeImportCheck {
         await AudioImport.runBatch(
             [folder], storage: storage,
             accept: { try accept($0) }, update: { progress = $0 })
-        try require(
-            progress.total == 6 && progress.imported == 2 && progress.duplicates == 1
-                && progress.unsupported == 2 && progress.failed == 1 && progress.cancelled == 0,
-            "mixed folder and nested duplicate counts")
+        if progress.total != 6 || progress.imported != 2 || progress.duplicates != 1
+            || progress.unsupported != 2 || progress.failed != 1 || progress.cancelled != 0
+        {
+            let outcomes = try await probeBatchSources(coordinated.files, root: root)
+            throw Failure.mismatch(
+                "mixed folder and nested duplicate counts: total=\(progress.total ?? -1) imported=\(progress.imported) duplicates=\(progress.duplicates) unsupported=\(progress.unsupported) failed=\(progress.failed) cancelled=\(progress.cancelled); fixtures: \(outcomes)"
+            )
+        }
         try require(try storage.load() == catalog && catalog.tracks.count == 2, "batch index persisted")
         try require(try manager.contentsOfDirectory(atPath: storage.music.path).count == 2, "batch copy cleanup")
         for track in catalog.tracks {
@@ -428,6 +486,96 @@ struct NativeImportCheck {
         try require(try Data(contentsOf: nested) == nestedBytes, "nested source unchanged")
         try require(try Data(contentsOf: alias) == firstBytes, "duplicate source unchanged")
         print("Passed nested batch counts, cancellation before commit, failed catalog write and source preservation.")
+    }
+
+    // Failure-only diagnostics for the disposable native fixture. Keep paths, tag values and
+    // localized provider error messages out of logs; the enum/domain/code and URL equality are sufficient.
+    private static func errorType(_ error: any Error) -> String {
+        if let failure = error as? AudioImport.Failure { return "AudioImport.\(failure)" }
+        if let catalog = error as? CatalogError { return "Catalog.\(catalog)" }
+        let failure = error as NSError
+        return "\(failure.domain):\(failure.code)"
+    }
+
+    private static func pathAgreement(_ lhs: URL, _ rhs: URL) -> String {
+        [
+            "samePath=\(lhs.path == rhs.path)",
+            "sameStandardizedPath=\(lhs.standardizedFileURL.path == rhs.standardizedFileURL.path)",
+            "sameResolvedPath=\(lhs.resolvingSymlinksInPath().path == rhs.resolvingSymlinksInPath().path)",
+        ].joined(separator: ",")
+    }
+
+    private static func validationProbe(_ source: ImportSource) -> String {
+        guard let folder = source.folder else { return "folder absent" }
+        let path = source.url.pathComponents
+        let prefix = folder.pathComponents
+        let normalized = source.url.standardizedFileURL.path.split(separator: "/")
+        let normalizedRoot = folder.standardizedFileURL.path.split(separator: "/")
+        let common = zip(path, prefix).prefix { $0.0 == $0.1 }.count
+        func flags(_ url: URL) -> String {
+            var fresh = url
+            fresh.removeAllCachedResourceValues()
+            do {
+                let values = try fresh.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
+                return
+                    "dir=\(String(describing: values.isDirectory)),regular=\(String(describing: values.isRegularFile)),link=\(String(describing: values.isSymbolicLink))"
+            } catch { return errorType(error) }
+        }
+        let relativeCount = max(1, normalized.count - normalizedRoot.count)
+        var rawAncestor = source.url.absoluteURL
+        for _ in 0..<relativeCount { rawAncestor.deleteLastPathComponent() }
+        return [
+            "rawDepth=\(path.count)/\(prefix.count),common=\(common)",
+            "normalizedDepth=\(normalized.count)/\(normalizedRoot.count),normalizedPrefix=\(normalized.starts(with: normalizedRoot))",
+            "ancestorAgreement[\(pathAgreement(rawAncestor, folder))]",
+            "safe=\(ImportSource.hasSafePath(source.url))/\(ImportSource.hasSafePath(folder))",
+            "file[\(flags(source.url))],folder[\(flags(folder))],ancestor[\(flags(rawAncestor))]",
+        ].joined(separator: ",")
+    }
+
+    private static func coordinatorProbe(_ url: URL, metadataOnly: Bool, source: ImportSource? = nil) -> String {
+        var coordinatorError: NSError?
+        var outcome = "callback absent"
+        NSFileCoordinator().coordinate(
+            readingItemAt: url, options: metadataOnly ? .immediatelyAvailableMetadataOnly : [], error: &coordinatorError
+        ) { readable in
+            outcome = "callback \(pathAgreement(readable, url))"
+            if let source {
+                do {
+                    try source.validateFile(at: readable)
+                    outcome += " containment=valid"
+                } catch {
+                    outcome += " containment=\(errorType(error))"
+                }
+            }
+        }
+        if let coordinatorError { outcome += " coordinatorError=\(errorType(coordinatorError))" }
+        return outcome
+    }
+
+    @MainActor
+    private static func probeBatchSources(_ sources: [ImportSource], root: URL) async throws -> String {
+        let storage = try LibraryStorage(at: root.appendingPathComponent("Import Diagnostics", isDirectory: true))
+        var catalog = LibraryCatalog()
+        var outcomes: [String] = []
+        for source in sources {
+            let name = source.url.lastPathComponent
+            do {
+                let track = try await AudioImport.prepare(source, storage: storage)
+                do {
+                    try catalog.insert(track)
+                    outcomes.append("\(name)=prepared")
+                } catch {
+                    outcomes.append("\(name)=\(errorType(error))")
+                }
+                try storage.discard(track)
+            } catch {
+                outcomes.append(
+                    "\(name)=\(errorType(error)) [\(coordinatorProbe(source.url, metadataOnly: false, source: source))]"
+                )
+            }
+        }
+        return outcomes.joined(separator: "; ")
     }
 
     /// ID3v2.3 tags followed by eight MPEG-1 Layer III frames with no coded audio samples.

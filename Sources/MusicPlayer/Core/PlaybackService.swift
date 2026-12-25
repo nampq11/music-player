@@ -13,6 +13,7 @@ final class PlaybackService {
     private(set) var position: Double = 0
     private(set) var outputSampleRate: Double?
     private(set) var sleepDeadline: Date?
+    private(set) var playbackMode = PlaybackMode.load()
     private(set) var replayGainMode = ReplayGainMode.load()
     var errorMessage: String?
 
@@ -110,15 +111,15 @@ final class PlaybackService {
     }
 
     func reconcile(with tracks: [Track]) {
-        let old = queue.currentEntryID
+        let previousSelection = queue.currentEntryID
         let previousCount = queue.entries.count
         queue.reconcile(with: tracks)
-        // Reconciliation can remove occurrences or refresh metadata, never insert or reorder them.
+        let selectionChanged = queue.currentEntryID != previousSelection
         // Refresh the same item’s optional attenuation without seeking or restarting it.
-        if old == queue.currentEntryID { applyReplayGain() }
-        // Metadata alone does not change a checkpoint or require reloading the playing item.
+        if !selectionChanged { applyPlaybackVolume() }
+        // Reconciliation only removes occurrences or refreshes metadata; only removals change the checkpoint.
         guard queue.entries.count != previousCount else { return }
-        checkpointQueueChange(loadPlaying: old != queue.currentEntryID ? playbackRequested : nil)
+        checkpointQueueChange(loadPlaying: selectionChanged ? playbackRequested : nil)
     }
 
     func next() {
@@ -174,14 +175,21 @@ final class PlaybackService {
         bindings.publish(self)
     }
 
-    func setReplayGainMode(_ mode: ReplayGainMode) {
-        replayGainMode = mode
+    func setPlaybackMode(_ mode: PlaybackMode) {
+        playbackMode = mode
         mode.save()
-        applyReplayGain()
+        applyPlaybackVolume()
     }
 
-    private func applyReplayGain() {
-        let volume = replayGainMode.volume(for: currentTrack?.replayGain)
+    func setReplayGainMode(_ mode: ReplayGainMode) {
+        guard playbackMode == .enhanced else { return }
+        replayGainMode = mode
+        mode.save()
+        applyPlaybackVolume()
+    }
+
+    private func applyPlaybackVolume() {
+        let volume = playbackMode.volume(replayGain: replayGainMode, tags: currentTrack?.replayGain)
         if player.volume != volume { player.volume = volume }
     }
 
@@ -229,7 +237,7 @@ final class PlaybackService {
         bindings.disconnectItem()
         player.pause()
         player.replaceCurrentItem(with: nil)
-        applyReplayGain()
+        applyPlaybackVolume()
         seekID = nil
         recorded = false
         isPlaying = false

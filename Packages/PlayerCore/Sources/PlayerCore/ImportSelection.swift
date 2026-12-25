@@ -15,19 +15,68 @@ public struct ImportSource: Sendable {
             .contains(url.pathExtension.lowercased())
     }
 
+    /// Reject traversal in the original relative representation before Foundation normalizes it.
+    public static func hasSafePath(_ url: URL) -> Bool {
+        (try? pathParts(url)) != nil
+    }
+
+    private static func pathParts(_ url: URL) throws -> [Substring] {
+        guard url.isFileURL else { throw CatalogError.invalidIndex }
+        let absolute = url.absoluteURL.path
+        let parts = absolute.split(separator: "/")
+        func isTraversal(_ part: some StringProtocol) -> Bool { part == "." || part == ".." }
+        guard absolute.hasPrefix("/"), !url.pathComponents.contains(where: isTraversal),
+            !url.relativePath.split(separator: "/").contains(where: isTraversal),
+            !parts.contains(where: isTraversal)
+        else { throw CatalogError.invalidIndex }
+        // Filesystem components are independent of URL directory trailing separators or relative bases.
+        return parts
+    }
+
+    private static func sameComponent(_ lhs: Substring, _ rhs: Substring) -> Bool {
+        lhs.utf8.elementsEqual(rhs.utf8)
+    }
+
     /// Recheck the original path and, inside the file coordinator, its readable path. A directory
     /// may have changed since discovery; do not follow a newly introduced symbolic-link ancestor.
     public func validateFile(at readable: URL) throws {
-        guard readable.isFileURL, !readable.pathComponents.contains("."), !readable.pathComponents.contains("..")
-        else { throw CatalogError.invalidIndex }
+        let path = try Self.pathParts(readable)
         if let folder {
-            let path = readable.pathComponents
-            let prefix = folder.pathComponents
-            guard path.count > prefix.count, path.starts(with: prefix) else { throw CatalogError.invalidIndex }
+            let prefix = try Self.pathParts(folder)
             var directory = folder
-            for component in path.dropFirst(prefix.count).dropLast() {
+            let relative: ArraySlice<Substring>
+            if path.count > prefix.count, path.starts(with: prefix, by: Self.sameComponent) {
+                relative = path.dropFirst(prefix.count)
+            } else {
+                // Darwin may represent one system directory as /var/... or /private/var/....
+                // Standardization alone is not authorization: retain the raw descendant components
+                // and attest that the alternative root is the same directory, not a relocated item.
+                let standardPath = try Self.pathParts(readable.standardizedFileURL)
+                let standardPrefix = try Self.pathParts(folder.standardizedFileURL)
+                guard standardPath.count > standardPrefix.count,
+                    standardPath.starts(with: standardPrefix, by: Self.sameComponent)
+                else {
+                    throw CatalogError.invalidIndex
+                }
+                relative = standardPath.dropFirst(standardPrefix.count)
+                guard path.count >= relative.count,
+                    path.suffix(relative.count).elementsEqual(relative, by: Self.sameComponent)
+                else {
+                    throw CatalogError.invalidIndex
+                }
+                let alternative = URL(
+                    fileURLWithPath: "/" + path.dropLast(relative.count).joined(separator: "/"), isDirectory: true)
+                guard try Self.attributes(folder).isDirectory == true,
+                    try Self.attributes(alternative).isDirectory == true
+                else { throw CatalogError.invalidIndex }
+                var relationship = FileManager.URLRelationship.other
+                try FileManager.default.getRelationship(&relationship, ofDirectoryAt: folder, toItemAt: alternative)
+                guard relationship == .same else { throw CatalogError.invalidIndex }
+                directory = alternative
+            }
+            for component in relative.dropLast() {
                 guard try Self.attributes(directory).isDirectory == true else { throw CatalogError.invalidIndex }
-                directory.appendPathComponent(component, isDirectory: true)
+                directory.appendPathComponent(String(component), isDirectory: true)
             }
             guard try Self.attributes(directory).isDirectory == true else { throw CatalogError.invalidIndex }
         }
@@ -35,15 +84,19 @@ public struct ImportSource: Sendable {
     }
 
     fileprivate static func attributes(_ url: URL) throws -> URLResourceValues {
-        guard url.isFileURL, !url.pathComponents.contains("."), !url.pathComponents.contains("..")
-        else { throw CatalogError.invalidIndex }
+        guard hasSafePath(url) else { throw CatalogError.invalidIndex }
         var fresh = url
         fresh.removeAllCachedResourceValues()
-        let values = try fresh.resourceValues(forKeys: [
-            .isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .isPackageKey,
-        ])
+        let values = try fresh.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
         guard values.isSymbolicLink == false else { throw CatalogError.invalidIndex }
         return values
+    }
+
+    /// Package metadata describes directories; requesting it for every regular audio file is unnecessary.
+    fileprivate static func isPackage(_ directory: URL) throws -> Bool {
+        var fresh = directory
+        fresh.removeAllCachedResourceValues()
+        return try fresh.resourceValues(forKeys: [.isPackageKey]).isPackage == true
     }
 }
 
@@ -68,7 +121,7 @@ public struct ImportSelection: Sendable {
         guard visitSelection() else { return }
         do {
             let kind = try ImportSource.attributes(selection)
-            if kind.isDirectory == true && kind.isPackage != true {
+            if kind.isDirectory == true, try !ImportSource.isPackage(selection) {
                 scanFolder(selection)
             } else {
                 addFile(ImportSource(selection), kind: kind)
@@ -127,13 +180,17 @@ public struct ImportSelection: Sendable {
             inspected += 1
             do {
                 let kind = try ImportSource.attributes(child)
-                if kind.isDirectory == true && kind.isPackage != true { continue }
-                children.skipDescendants()
-                if kind.isPackage != true {
+                if kind.isDirectory == true {
+                    // Foundation defines skipDescendants for subdirectories, not ordinary file entries.
+                    if try ImportSource.isPackage(child) { children.skipDescendants() }
+                } else {
                     addFile(ImportSource(child, folder: folder), kind: kind)
                 }
             } catch {
-                children.skipDescendants()
+                // The enumerator never follows symbolic links. Prune a rejected potential directory,
+                // without asking the enumerator to skip descendants of a known leaf.
+                let kind = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if kind?.isSymbolicLink != true && kind?.isDirectory != false { children.skipDescendants() }
                 failed += 1
             }
         }
