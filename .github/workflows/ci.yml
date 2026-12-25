@@ -255,10 +255,28 @@ jobs:
           path: ${{ runner.temp }}/ui-preview/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Check whether OCR downloads are needed
+        id: ocr-cache
+        run: |
+          if ! command -v tesseract >/dev/null; then
+            echo "platform=$(sw_vers -productVersion)" >> "$GITHUB_OUTPUT"
+            echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache public Homebrew OCR downloads
+        if: steps.ocr-cache.outputs.month != ''
+        continue-on-error: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/fermata-homebrew/downloads
+          key: fermata-ocr-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ocr-cache.outputs.platform }}-${{ steps.ocr-cache.outputs.month }}
+          restore-keys: fermata-ocr-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.ocr-cache.outputs.platform }}-
       - name: Verify the paused mini player is visible in both previews
         timeout-minutes: 4
+        env:
+          HOMEBREW_CACHE: ${{ runner.temp }}/fermata-homebrew
         run: |
           # CPU-only OCR: Vision fails on this hosted VM even with usesCPUOnly.
+          # Only public downloads are cached; brew still installs and checks the package.
           if ! command -v tesseract >/dev/null; then
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install tesseract
           fi
