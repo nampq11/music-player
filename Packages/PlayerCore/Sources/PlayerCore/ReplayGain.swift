@@ -150,7 +150,7 @@ public struct ReplayGainTags: Codable, Equatable, Sendable {
             offset += 10
             guard let size, size > 0, size <= bytes.count - offset else { return ReplayGainTags() }
             if id.elementsEqual("TXXX".utf8) {
-                guard flags.allSatisfy({ $0 == 0 }), size <= 512,
+                guard flags.allSatisfy({ $0 == 0 }),
                     addUserText(bytes[offset..<(offset + size)], to: &fields)
                 else { return ReplayGainTags() }
             }
@@ -173,6 +173,23 @@ public struct ReplayGainTags: Codable, Equatable, Sendable {
         case 2: encoding = .utf16BigEndian
         case 3: encoding = .utf8
         default: return false
+        }
+        if frame.count > 512 {
+            // A TXXX description identifies the numeric field. Inspect only its bounded prefix:
+            // unrelated user text may be large, but an oversized ReplayGain field still invalidates a duplicate.
+            let prefix = frame.dropFirst().prefix(512)
+            let terminator: Int?
+            if code == 0 || code == 3 {
+                terminator = prefix.firstIndex(of: 0)
+            } else {
+                terminator = stride(from: prefix.startIndex, to: prefix.endIndex - 1, by: 2)
+                    .first { prefix[$0] == 0 && prefix[$0 + 1] == 0 }
+            }
+            // A description this long cannot be one of the supported ReplayGain field names.
+            guard let terminator else { return true }
+            guard let key = String(bytes: prefix[..<terminator], encoding: encoding) else { return false }
+            fields.add(key[...], value: nil)
+            return true
         }
         guard let text = String(bytes: frame.dropFirst(), encoding: encoding) else { return false }
         let parts = text.split(separator: "\0", omittingEmptySubsequences: false)

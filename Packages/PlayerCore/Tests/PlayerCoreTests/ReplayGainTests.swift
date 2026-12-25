@@ -107,6 +107,25 @@ private func readTags(_ bytes: Data) throws -> ReplayGainTags {
     #expect(try readTags(Data("RIFF".utf8)) == ReplayGainTags())
 }
 
+@Test func largeUnrelatedID3TextDoesNotHideGainButLargeDuplicatesRemainInvalid() throws {
+    let trackGain = ("REPLAYGAIN_TRACK_GAIN", "-7 dB")
+    let albumGain = ("replaygain_album_gain", "-3 dB")
+    for (version, encoding): (UInt8, UInt8) in [(3, 0), (3, 1), (4, 3)] {
+        let unrelated = ("CUSTOM_NOTES", String(repeating: "x", count: 600))
+        let longDescription = (String(repeating: "X", count: 600), "Unrelated")
+        let expected = ReplayGainTags(trackGain: -7, albumGain: -3)
+        #expect(
+            try readTags(id3([trackGain, unrelated, longDescription, albumGain], version: version, encoding: encoding))
+                == expected)
+        let duplicate = ("REPLAYGAIN_TRACK_GAIN", String(repeating: "1", count: 600))
+        for sequence in [[trackGain, duplicate, albumGain], [duplicate, trackGain, albumGain]] {
+            #expect(
+                try readTags(id3(sequence, version: version, encoding: encoding))
+                    == ReplayGainTags(albumGain: -3))
+        }
+    }
+}
+
 @Test func malformedAndAmbiguousMetadataCannotCauseGain() throws {
     let values = [
         ("replaygain_track_gain", "-10 dB"), ("REPLAYGAIN_TRACK_GAIN", "-5 dB"),
