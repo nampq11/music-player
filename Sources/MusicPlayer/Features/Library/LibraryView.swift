@@ -7,72 +7,130 @@ struct LibraryView: View {
     let library: LibraryStore
     let playback: PlaybackService
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var importing = false
     @State private var showingPlayer = false
+    @State private var query = ""
 
     var body: some View {
-        TabView {
-            tab("Library", icon: "music.note.house") {
-                LibraryBrowser { importing = true }
-            }
-            tab("Playlists", icon: "music.note.list") {
-                PlaylistsView()
-            }
-            tab("Search", icon: "magnifyingglass") {
-                SearchView()
-            }
-        }
-        .fileImporter(
-            isPresented: $importing, allowedContentTypes: [.audio],
-            allowsMultipleSelection: true
-        ) { result in
-            Task { @MainActor in
-                switch result {
-                case .success(let urls):
-                    await library.importFiles(urls)
-                case .failure(let error):
-                    let failure = error as NSError
-                    if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.userCancelled.rawValue {
-                        return
+        tabs
+            .fileImporter(
+                isPresented: $importing, allowedContentTypes: [.audio],
+                allowsMultipleSelection: true
+            ) { result in
+                Task { @MainActor in
+                    switch result {
+                    case .success(let urls):
+                        await library.importFiles(urls)
+                    case .failure(let error):
+                        let failure = error as NSError
+                        if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.userCancelled.rawValue {
+                            return
+                        }
+                        library.errorMessage = error.localizedDescription
                     }
-                    library.errorMessage = error.localizedDescription
+                }
+            }
+            .sheet(isPresented: $showingPlayer) {
+                NowPlayingView()
+                    .presentationDragIndicator(.visible)
+            }
+            .modifier(PlayerErrorAlert(enabled: !showingPlayer))
+            .environment(library)
+            .environment(playback)
+            .tint(colorScheme == .dark ? AppAccent.dark : AppAccent.light)
+    }
+
+    @ViewBuilder
+    private var tabs: some View {
+        if #available(iOS 26.1, *) {
+            modernTabs
+        } else {
+            legacyTabs
+        }
+    }
+
+    @available(iOS 26.1, *)
+    private var modernTabs: some View {
+        TabView {
+            Tab("Library", systemImage: "music.note.house") {
+                playerNavigation { LibraryBrowser { importing = true } }
+            }
+            Tab("Playlists", systemImage: "music.note.list") {
+                playerNavigation { PlaylistsView() }
+            }
+            Tab(role: .search) {
+                playerNavigation {
+                    SearchView(query: query)
+                        .searchable(text: $query, prompt: "Songs, artists, albums")
                 }
             }
         }
-        .sheet(isPresented: $showingPlayer) {
-            NowPlayingView()
-                .presentationDragIndicator(.visible)
-                .modifier(PlayerErrorAlert())
-        }
-        .modifier(PlayerErrorAlert(enabled: !showingPlayer))
-        .environment(library)
-        .environment(playback)
+        .tabBarMinimizeBehavior(.onScrollDown)
     }
 
-    private func tab<Content: View>(
+    private var legacyTabs: some View {
+        TabView {
+            legacyTab("Library", icon: "music.note.house") {
+                LibraryBrowser { importing = true }
+            }
+            legacyTab("Playlists", icon: "music.note.list") {
+                PlaylistsView()
+            }
+            legacyTab("Search", icon: "magnifyingglass") {
+                SearchView(query: query)
+                    .searchable(
+                        text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Songs, artists, albums")
+            }
+        }
+    }
+
+    private func legacyTab<Content: View>(
         _ title: String, icon: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        NavigationStack { content() }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    if library.isImporting {
-                        ProgressView("Importing music…")
-                            .padding(.vertical, 6)
-                            .frame(maxWidth: .infinity)
-                    }
-                    if let track = playback.currentTrack {
-                        Divider()
-                        MiniPlayer(track: track, open: { showingPlayer = true })
-                    }
-                }
-                .background(.bar)
-            }
+        playerNavigation(content: content)
             .tabItem { Label(title, systemImage: icon) }
+    }
+
+    private func playerNavigation<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        NavigationStack { content() }
+            // Keep transport controls visible even when native tab accessories are unavailable.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if library.isImporting || playback.currentTrack != nil {
+                    VStack(spacing: 0) {
+                        ImportStatus()
+                        if let track = playback.currentTrack {
+                            Divider()
+                            MiniPlayer(track: track, open: { showingPlayer = true })
+                        }
+                    }
+                    .background(.bar)
+                }
+            }
     }
 }
 
-private struct PlayerErrorAlert: ViewModifier {
+/// The app accent: indigo in light appearance, lavender on dark surfaces such as Now Playing.
+enum AppAccent {
+    static let light = Color(red: 0.31, green: 0.32, blue: 0.47)
+    static let dark = Color(red: 0.79, green: 0.80, blue: 0.96)
+}
+
+private struct ImportStatus: View {
+    @Environment(LibraryStore.self) private var library
+
+    var body: some View {
+        if library.isImporting {
+            ProgressView("Importing music…")
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+struct PlayerErrorAlert: ViewModifier {
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     var enabled = true
@@ -104,20 +162,24 @@ private struct PlayerErrorAlert: ViewModifier {
 private struct MiniPlayer: View {
     let track: Track
     let open: () -> Void
+
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Button(action: open) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     CoverArt(url: library.artworkURL(for: track))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title).font(.subheadline.weight(.semibold))
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        MiniPlayerProgress()
                     }
-                    .lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: 44)
@@ -126,45 +188,139 @@ private struct MiniPlayer: View {
             .accessibilityLabel("Now Playing, \(track.title), \(track.artist)")
             Button(action: playback.toggle) {
                 Image(systemName: playback.playbackRequested ? "pause.fill" : "play.fill")
-                    .frame(width: 44, height: 44)
+                    .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel(playback.playbackRequested ? "Pause" : "Play")
-            Button(action: playback.next) {
-                Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+            if !typeSize.isAccessibilitySize {
+                Button(action: playback.next) {
+                    Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+                }
+                .disabled(!playback.queue.hasNext)
+                .accessibilityLabel("Next song")
             }
-            .disabled(!playback.queue.hasNext)
-            .accessibilityLabel("Next song")
         }
         .buttonStyle(.plain)
-        .padding(.horizontal)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
     }
 }
 
-private struct SearchView: View {
-    @Environment(LibraryStore.self) private var library
-    @State private var query = ""
+private struct MiniPlayerProgress: View {
+    @Environment(PlaybackService.self) private var playback
 
     var body: some View {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches =
-            term.isEmpty
-            ? []
-            : SongOrder.title.sorted(library.tracks.filter { $0.matches(term) })
+        if playback.duration > 0 {
+            ProgressView(value: min(max(0, playback.position), playback.duration), total: playback.duration)
+                .progressViewStyle(.linear)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct SearchRequest: Equatable, Sendable {
+    let term: String
+    let tracks: [Track]
+
+    @concurrent
+    func search() async throws -> SearchResults {
+        var matches: [Track] = []
+        var artistMatches: [Track] = []
+        var albumMatches: [Track] = []
+        for track in tracks {
+            try Task.checkCancellation()
+            guard track.matches(term) else { continue }
+            matches.append(track)
+            if track.artist.localizedCaseInsensitiveContains(term) {
+                artistMatches.append(track)
+                albumMatches.append(track)
+            } else if track.album.localizedCaseInsensitiveContains(term) {
+                albumMatches.append(track)
+            }
+        }
+        try Task.checkCancellation()
+        let songs = SongOrder.title.sorted(matches)
+        try Task.checkCancellation()
+        let artists = artistCounts(in: artistMatches)
+        try Task.checkCancellation()
+        let albums = AlbumKey.representatives(in: albumMatches)
+        try Task.checkCancellation()
+        return SearchResults(request: self, songs: songs, artists: artists, albums: albums)
+    }
+}
+
+private struct SearchResults: Sendable {
+    let request: SearchRequest
+    let songs: [Track]
+    let artists: [(key: String, value: Int)]
+    let albums: [(key: AlbumKey, value: Track)]
+}
+
+private struct SearchView: View {
+    let query: String
+    @Environment(LibraryStore.self) private var library
+    @State private var results: SearchResults?
+
+    var body: some View {
+        let request = SearchRequest(
+            term: query.trimmingCharacters(in: .whitespacesAndNewlines), tracks: library.tracks)
         Group {
-            if term.isEmpty {
+            if request.term.isEmpty {
                 ContentUnavailableView(
                     "Search your library", systemImage: "magnifyingglass",
                     description: Text("Find a song by title, artist, or album."))
-            } else if matches.isEmpty {
-                ContentUnavailableView.search(text: term)
+            } else if let results, results.request == request {
+                resultList(results)
             } else {
-                List { SongRows(tracks: matches) }.listStyle(.plain)
+                ProgressView("Searching…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .navigationTitle("Search")
-        .searchable(
-            text: $query, placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Songs, artists, albums")
+        .task(id: request) {
+            results = nil
+            guard !request.term.isEmpty else { return }
+            // Do not sort a large local library on the main actor for every keystroke.
+            do {
+                try await Task.sleep(for: .milliseconds(120))
+                let value = try await request.search()
+                // A cancelled search must not overwrite the results of the one that replaced it.
+                try Task.checkCancellation()
+                results = value
+            } catch {
+                // The only throwing operations are cancellation checks and the typing debounce.
+            }
+        }
+    }
+
+    private func resultList(_ results: SearchResults) -> some View {
+        Group {
+            if results.songs.isEmpty {
+                ContentUnavailableView.search(text: results.request.term)
+            } else {
+                List {
+                    Section("Songs") {
+                        SongRows(tracks: results.songs)
+                    }
+                    if !results.artists.isEmpty {
+                        Section("Artists") {
+                            ForEach(results.artists, id: \.key) { artist in
+                                artistLink(artist.key, songCount: artist.value)
+                            }
+                        }
+                    }
+                    if !results.albums.isEmpty {
+                        Section("Albums") {
+                            ForEach(results.albums, id: \.key) { album in
+                                NavigationLink {
+                                    SongCollection(kind: .album(album.key))
+                                } label: {
+                                    AlbumLabel(album: album.key, artwork: library.artworkURL(for: album.value))
+                                }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
     }
 }

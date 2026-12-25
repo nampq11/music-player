@@ -1,17 +1,20 @@
 // Headless Apple-framework smoke test. The temporary PCM fixture is silent; nothing plays.
+import CoreGraphics
 import Foundation
 import PlayerCore
+import Vision
 
 @main
 struct NativeImportCheck {
     enum Failure: Error { case mismatch(String) }
 
+    private static let previewTrackTitle = "A Quiet Orbit"
+
     private static func require(_ condition: Bool, _ description: String) throws {
         if !condition { throw Failure.mismatch(description) }
     }
 
-    private static func silentWAV() -> Data {
-        let frames = 4_410
+    private static func silentWAV(frames: Int = 4_410) -> Data {
         var bytes = Data()
         func tag(_ name: String) { bytes.append(contentsOf: name.utf8) }
         func little<T: FixedWidthInteger>(_ value: T) {
@@ -35,7 +38,87 @@ struct NativeImportCheck {
         return bytes
     }
 
+    /// Creates an isolated, synthetic library for a paused simulator UI smoke.
+    /// Never loaded by the shipping app except through its normal on-disk catalog reader.
+    private static func makePreviewLibrary(at root: URL, thumbnail: URL) throws {
+        let manager = FileManager.default
+        try require(!manager.fileExists(atPath: root.path), "preview destination already exists")
+        let storage = try LibraryStorage(at: root)
+        let samples = [
+            (previewTrackTitle, "Northern Room", "Quiet Studies"),
+            ("Still Water", "Harbor Lines", "Still Water"),
+            ("Golden Day", "June Static", "Golden Days"),
+            ("Low Tide", "North Window", "Low Tide"),
+            ("Soft Edges", "Northern Room", "Quiet Studies"),
+            ("Drift", "Milo Vale", "Drift"),
+        ]
+        var catalog = LibraryCatalog()
+        for (index, sample) in samples.enumerated() {
+            let id = UUID()
+            let frames = (index + 3) * 44_100
+            let bytes = silentWAV(frames: frames)
+            let track = Track(
+                id: id, fileName: "\(id.uuidString).wav", title: sample.0, artist: sample.1,
+                album: sample.2, duration: Double(frames) / 44_100, format: "WAV",
+                byteCount: Int64(bytes.count), sampleRate: 44_100, codec: "Linear PCM",
+                channels: 1, bitDepth: 16, artworkAvailable: index == 0)
+            guard let destination = storage.audioURL(for: track) else {
+                throw Failure.mismatch("preview audio path")
+            }
+            try bytes.write(to: destination, options: .withoutOverwriting)
+            // Use the project's own icon as an illustrative cover, leaving the other samples without art.
+            if track.artworkAvailable == true {
+                try manager.copyItem(at: thumbnail, to: storage.artworkURL(for: id))
+                try require(LibraryStorage.artworkData(at: storage.artworkURL(for: id)) != nil, "preview thumbnail")
+            }
+            try catalog.insert(track)
+        }
+        guard let selected = catalog.tracks.first else { throw Failure.mismatch("preview library is empty") }
+        try catalog.toggleFavorite(selected.id)
+        try catalog.createPlaylist(named: "Sample playlist")
+        if let playlist = catalog.playlists.first {
+            try catalog.addTrack(selected.id, to: playlist.id)
+        }
+        try storage.save(catalog)
+        var queue = PlaybackQueue()
+        queue.replace(with: catalog.tracks, startingAt: selected.id)
+        let checkpoints = PlaybackCheckpointStore(directory: root)
+        _ = try checkpoints.saveQueue(queue, position: 1)
+        let restored = try checkpoints.restore(using: storage.load().tracks)
+        try require(restored?.queue.current?.id == selected.id && restored?.position == 1, "preview checkpoint")
+        print("Created a synthetic preview library with a paused queue; no audio played.")
+    }
+
+    /// The selected fixture sorts first in the library, so its title in the bottom quarter
+    /// must belong to the mini player, not the selected song row.
+    private static func verifyPreview(at image: URL) throws {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 0.25)
+        try VNImageRequestHandler(url: image, options: [:]).perform([request])
+        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        try require(
+            text.localizedCaseInsensitiveContains(previewTrackTitle),
+            "Missing mini player title in bottom quarter of \(image.lastPathComponent)")
+        print("Verified paused mini player in \(image.lastPathComponent).")
+    }
+
     static func main() async throws {
+        let arguments = CommandLine.arguments
+        if arguments.count == 4, arguments[1] == "--verify-preview" {
+            for path in arguments.dropFirst(2) {
+                try verifyPreview(at: URL(fileURLWithPath: path))
+            }
+            return
+        }
+        if arguments.count == 4, arguments[1] == "--preview-library" {
+            try makePreviewLibrary(
+                at: URL(fileURLWithPath: arguments[2], isDirectory: true),
+                thumbnail: URL(fileURLWithPath: arguments[3]))
+            return
+        }
+        try require(arguments.count == 1, "unexpected arguments")
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let storage = try LibraryStorage(at: root.appendingPathComponent("Library", isDirectory: true))

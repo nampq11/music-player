@@ -38,7 +38,7 @@ enum SongOrder: String, CaseIterable {
     }
 }
 
-private struct AlbumKey: Hashable {
+struct AlbumKey: Hashable, Sendable {
     let name: String
     let artist: String
 
@@ -46,6 +46,27 @@ private struct AlbumKey: Hashable {
         name = track.album
         artist = track.artist
     }
+
+    /// Keep one track per release, preferring its first available cover without copying every album's songs.
+    static func representatives(in tracks: some Sequence<Track>) -> [(key: Self, value: Track)] {
+        let albums = Dictionary(tracks.lazy.map { (Self($0), $0) }) { current, next in
+            current.artworkAvailable != true && next.artworkAvailable == true ? next : current
+        }
+        return albums.sorted { ordered($0.key, $1.key) }
+    }
+
+    static func ordered(_ lhs: Self, _ rhs: Self) -> Bool {
+        let byName = lhs.name.localizedStandardCompare(rhs.name)
+        return byName == .orderedSame
+            ? lhs.artist.localizedStandardCompare(rhs.artist) == .orderedAscending
+            : byName == .orderedAscending
+    }
+}
+
+/// Each artist with its number of tracks, in display order.
+func artistCounts(in tracks: some Sequence<Track>) -> [(key: String, value: Int)] {
+    let counts = tracks.reduce(into: [String: Int]()) { $0[$1.artist, default: 0] += 1 }
+    return counts.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
 }
 
 struct LibraryBrowser: View {
@@ -53,6 +74,7 @@ struct LibraryBrowser: View {
     @Environment(LibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var section = LibrarySection.songs
+    @State private var showingSettings = false
     @AppStorage("librarySongOrder") private var order = SongOrder.title
 
     var body: some View {
@@ -68,92 +90,154 @@ struct LibraryBrowser: View {
                         .disabled(library.isImporting)
                 }
             } else {
-                List {
-                    if typeSize.isAccessibilitySize {
-                        browsePicker.pickerStyle(.menu)
-                    } else {
-                        browsePicker.pickerStyle(.segmented)
-                            .listRowSeparator(.hidden)
-                    }
+                VStack(alignment: .leading, spacing: 0) {
+                    browsePicker
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
                     switch section {
-                    case .songs: SongRows(tracks: order.sorted(library.tracks))
-                    case .albums: albumLinks
-                    case .artists: artistLinks
+                    case .songs:
+                        List {
+                            Section(order == .newest ? "Recently added" : "By \(order.rawValue.lowercased())") {
+                                SongRows(tracks: order.sorted(library.tracks))
+                            }
+                            .textCase(nil)
+                        }
+                        .listStyle(.plain)
+                    case .albums: albumBrowser
+                    case .artists: artistList
                     }
                 }
-                .listStyle(.plain)
             }
         }
         .navigationTitle("Library")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                NavigationLink {
-                    SettingsView()
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if section == .songs && library.tracks.count > 1 {
-                    Menu {
+                Menu {
+                    if section == .songs && library.tracks.count > 1 {
                         Picker("Sort songs", selection: $order) {
                             ForEach(SongOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
-                    } label: {
-                        Label("Sort songs", systemImage: "arrow.up.arrow.down")
+                        Divider()
                     }
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                } label: {
+                    Label("Library options", systemImage: "ellipsis")
                 }
                 Button(action: importMusic) { Label("Import music", systemImage: "plus") }
                     .disabled(library.isImporting)
             }
         }
+        .navigationDestination(isPresented: $showingSettings) { SettingsView() }
     }
 
-    private var browsePicker: some View {
-        Picker("Browse library", selection: $section) {
+    @ViewBuilder private var browsePicker: some View {
+        let picker = Picker("Browse library", selection: $section) {
             ForEach(LibrarySection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
+        if typeSize.isAccessibilitySize {
+            picker.pickerStyle(.menu)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
     }
 
-    private var albumLinks: some View {
-        let groups = Dictionary(grouping: library.tracks, by: AlbumKey.init)
-        let keys = groups.keys.sorted {
-            let order = $0.name.localizedStandardCompare($1.name)
-            return order == .orderedSame
-                ? $0.artist.localizedStandardCompare($1.artist) == .orderedAscending
-                : order == .orderedAscending
-        }
-        return ForEach(keys, id: \.self) { album in
-            NavigationLink {
-                SongCollection(kind: .album(album))
-            } label: {
-                HStack(spacing: 12) {
-                    CoverArt(url: groups[album]?.first.flatMap { library.artworkURL(for: $0) })
-                        .frame(width: 44, height: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(album.name)
-                        Text(album.artist).font(.subheadline).foregroundStyle(.secondary)
+    @ViewBuilder private var albumBrowser: some View {
+        let albums = AlbumKey.representatives(in: library.tracks)
+        if typeSize.isAccessibilitySize {
+            List(albums, id: \.key) { album in
+                albumLink(album.key, representative: album.value, tile: false)
+            }
+            .listStyle(.plain)
+        } else {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 16)], alignment: .leading, spacing: 20) {
+                    ForEach(albums, id: \.key) { album in
+                        albumLink(album.key, representative: album.value, tile: true)
                     }
                 }
+                .padding()
             }
         }
     }
 
-    private var artistLinks: some View {
-        let artists = Set(library.tracks.map(\.artist)).sorted {
-            $0.localizedStandardCompare($1) == .orderedAscending
+    private func albumLink(_ album: AlbumKey, representative: Track, tile: Bool) -> some View {
+        NavigationLink {
+            SongCollection(kind: .album(album))
+        } label: {
+            AlbumLabel(album: album, artwork: library.artworkURL(for: representative), tile: tile)
         }
-        return ForEach(artists, id: \.self) { artist in
-            NavigationLink {
-                SongCollection(kind: .artist(artist))
-            } label: {
-                Label(artist, systemImage: "person.fill")
-            }
+        .buttonStyle(.plain)
+    }
+
+    private var artistList: some View {
+        List(artistCounts(in: library.tracks), id: \.key) { artist in
+            artistLink(artist.key, songCount: artist.value)
         }
+        .listStyle(.plain)
     }
 }
 
-private enum CollectionKind {
+struct AlbumLabel: View {
+    let album: AlbumKey
+    let artwork: URL?
+    var tile = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout =
+            tile ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            CoverArt(url: artwork)
+                .aspectRatio(1, contentMode: .fit)
+                .frame(width: tile ? nil : 54, height: tile ? nil : 54)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.name).font(.headline)
+                Text(album.artist).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct ArtistLabel: View {
+    let name: String
+    let songCount: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person")
+                .font(.title3)
+                .foregroundStyle(.tint)
+                .frame(width: 44, height: 44)
+                .background(.tint.opacity(0.12), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.headline)
+                Text(songCountLabel(songCount)).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+func artistLink(_ name: String, songCount: Int) -> some View {
+    NavigationLink {
+        SongCollection(kind: .artist(name))
+    } label: {
+        ArtistLabel(name: name, songCount: songCount)
+    }
+}
+
+func songCountLabel(_ count: Int) -> String {
+    count == 1 ? "1 song" : "\(count.formatted()) songs"
+}
+
+enum CollectionKind {
     case album(AlbumKey)
     case artist(String)
     case favorites, recent
@@ -168,7 +252,7 @@ private enum CollectionKind {
     }
 }
 
-private struct SongCollection: View {
+struct SongCollection: View {
     let kind: CollectionKind
     @Environment(LibraryStore.self) private var library
 
@@ -190,28 +274,6 @@ private struct SongCollection: View {
         case .artist(let artist): SongOrder.album.sorted(library.tracks.filter { $0.artist == artist })
         case .favorites: SongOrder.title.sorted(library.tracks.filter { library.favoriteIDs.contains($0.id) })
         case .recent: library.recentlyPlayed
-        }
-    }
-}
-
-struct SavedCollections: View {
-    var body: some View {
-        Section {
-            NavigationLink {
-                SongCollection(kind: .favorites)
-            } label: {
-                Label("Favorites", systemImage: "heart")
-            }
-            NavigationLink {
-                SongCollection(kind: .recent)
-            } label: {
-                Label("Recently Played", systemImage: "clock")
-            }
-            NavigationLink {
-                HistoryView()
-            } label: {
-                Label("Playback History", systemImage: "list.bullet")
-            }
         }
     }
 }

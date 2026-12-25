@@ -28,17 +28,27 @@ struct SongRow: View {
     @State private var playlistName = ""
 
     private var isFavorite: Bool { library.favoriteIDs.contains(track.id) }
-    private var isCurrent: Bool { playback.currentTrack?.id == track.id }
 
     var body: some View {
+        let current = playback.currentTrack?.id == track.id
         HStack(spacing: 0) {
             Button(action: play) {
                 HStack(spacing: 12) {
                     CoverArt(url: library.artworkURL(for: track))
-                        .frame(width: 44, height: 44)
+                        .frame(width: 46, height: 46)
+                        .overlay(alignment: .bottomTrailing) {
+                            if current {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.primary)
+                                    .padding(3)
+                                    .background(.background, in: Circle())
+                                    .accessibilityHidden(true)
+                            }
+                        }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.title)
-                            .fontWeight(isCurrent ? .semibold : .regular)
+                            .fontWeight(current ? .semibold : .regular)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                         Text(subtitle ?? track.artist)
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -55,7 +65,7 @@ struct SongRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(track.title), \(subtitle ?? track.artist)")
-            .accessibilityValue(isCurrent ? "Current song" : "")
+            .accessibilityValue(current ? "Current song" : "")
             Menu {
                 Button {
                     playback.enqueue(track)
@@ -113,6 +123,14 @@ struct SongRow: View {
             }
             .accessibilityLabel("Actions for \(track.title)")
         }
+        .padding(.leading, 6)
+        .padding(.vertical, 4)
+        .background {
+            if current {
+                RoundedRectangle(cornerRadius: 12).fill(.tint.opacity(0.12))
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 10))
         .confirmationDialog(
             "Remove “\(track.title)”?", isPresented: $confirmingRemoval,
             titleVisibility: .visible
@@ -136,32 +154,50 @@ struct SongRow: View {
 
 struct CoverArt: View {
     let url: URL?
-    @State private var image: UIImage?
+    var placeholder = "music.note"
+    @State private var thumbnail: (url: URL, image: UIImage)?
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8).fill(.quaternary)
-            if let image {
-                Image(uiImage: image)
+            Rectangle().fill(.tint.opacity(0.11))
+            if let thumbnail, url == thumbnail.url {
+                Image(uiImage: thumbnail.image)
                     .resizable()
                     .scaledToFill()
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     .clipped()
             } else {
-                Image(systemName: "music.note")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
+                GeometryReader { bounds in
+                    let side = min(bounds.size.width, bounds.size.height) * 0.4
+                    Image(systemName: placeholder)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: side, height: side)
+                        .foregroundStyle(.tint)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .accessibilityHidden(true)
         .task(id: url) {
-            image = nil
-            guard let url else { return }
-            // The store supplies a bounded, local thumbnail, not the original attachment.
-            let data = await Task.detached(priority: .utility) { LibraryStorage.artworkData(at: url) }.value
-            guard !Task.isCancelled, let data else { return }
-            image = UIImage(data: data)
+            guard let url else {
+                thumbnail = nil
+                return
+            }
+            guard thumbnail?.url != url else { return }
+            thumbnail = nil
+            // Only decode the store’s bounded, local thumbnail, never the original attachment.
+            let read = Task.detached(priority: .utility) {
+                Task.isCancelled ? nil : LibraryStorage.artworkData(at: url)
+            }
+            let data = await withTaskCancellationHandler {
+                await read.value
+            } onCancel: {
+                read.cancel()
+            }
+            guard !Task.isCancelled, let data, let image = UIImage(data: data) else { return }
+            thumbnail = (url, image)
         }
     }
 }

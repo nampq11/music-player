@@ -50,17 +50,19 @@ jobs:
             swift test --package-path Packages/PlayerCore --scratch-path /tmp/core-build
 
   ios:
-    needs: portable
+    # Queue the scarce Apple runner while portable checks execute independently.
     # Standard runner with Apple's iOS 27 SDK; no IDE, project or signing account.
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    # Keep the merge gate bounded independently of the fast review gate.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install pinned xtool CLI
+        timeout-minutes: 5
         working-directory: ${{ runner.temp }}
         run: |
           curl --fail --location --silent --show-error --retry 2 \
@@ -69,12 +71,15 @@ jobs:
           ditto -x -k xtool.zip .
           echo "$RUNNER_TEMP/xtool.app/Contents/Resources/bin" >> "$GITHUB_PATH"
       - name: Build unsigned iPhone app and inspect the bundle
+        timeout-minutes: 12
         run: |
           swift --version
           xcrun --sdk iphoneos --show-sdk-version
           xtool --version
           xtool dev build
+          xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
           xtool dev build --configuration release
+          xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
           python3 - <<'PY'
           import pathlib, plistlib
           app = pathlib.Path("xtool/MusicPlayer.app")
@@ -82,6 +87,7 @@ jobs:
               info = plistlib.load(f)
           assert (app / info["CFBundleExecutable"]).is_file()
           assert "audio" in info["UIBackgroundModes"]
+          assert isinstance(info.get("UILaunchScreen"), dict), "Missing iOS launch screen"
           assert "iPhoneOS" in info["CFBundleSupportedPlatforms"]
           # xtool 1.26 writes the documented singular icon key and copies the named PNG to the root.
           assert info.get("CFBundleIconFile") == "AppIcon", "Missing icon reference"
@@ -91,9 +97,10 @@ jobs:
           assert plistlib.loads(manifest.read_bytes())["NSPrivacyTracking"] is False
           PY
       - name: Exercise the real importer with a temporary silent file
+        timeout-minutes: 5
         run: |
-          build_dir="$(mktemp -d)"
-          trap 'rm -rf "$build_dir"' EXIT
+          build_dir="$RUNNER_TEMP/native-import-check"
+          mkdir "$build_dir"
           target="$(uname -m)-apple-macos15.0"
           swiftc -swift-version 6 -target "$target" -emit-module -emit-library -module-name PlayerCore \
             Packages/PlayerCore/Sources/PlayerCore/*.swift -emit-module-path "$build_dir/PlayerCore.swiftmodule" \
@@ -101,7 +108,11 @@ jobs:
           swiftc -swift-version 6 -target "$target" -parse-as-library -I "$build_dir" -L "$build_dir" -lPlayerCore \
             Sources/MusicPlayer/Core/AudioImport.swift scripts/check_native_import.swift -o "$build_dir/check-import"
           DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import"
+          sips -s format jpeg -Z 240 Resources/AppIcon.png --out "$build_dir/preview.jpg" >/dev/null
+          DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import" --preview-library \
+            "$RUNNER_TEMP/ui-preview-library" "$build_dir/preview.jpg"
       - name: Select a compatible installed iOS 27 simulator
+        timeout-minutes: 3
         id: simulator
         run: |
           python3 - <<'PYTHON'
@@ -137,11 +148,10 @@ jobs:
               print(f"Selected {name}, {rid}")
               break
           else:
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                  print("Simulator launch not run: no compatible installed iOS 27 iPhone/runtime pair.", file=f)
+              raise SystemExit("No compatible installed iOS 27 iPhone/runtime pair; simulator verification is required.")
           PYTHON
       - name: Install and launch on the selected iPhone simulator
-        if: steps.simulator.outputs.device != ''
+        timeout-minutes: 12
         env:
           IOS_RUNTIME: ${{ steps.simulator.outputs.runtime }}
           SIM_DEVICE: ${{ steps.simulator.outputs.device }}
@@ -149,8 +159,10 @@ jobs:
         run: |
           device="$SIM_DEVICE"
           trap 'xcrun simctl delete "$device" >/dev/null || true' EXIT
-          xcrun simctl boot "$device"
+          # Avoid CPU and memory contention between compilation and simulator startup.
           xtool dev build --triple "$(uname -m)-apple-ios-simulator"
+          xcrun vtool -show-build xtool/MusicPlayer.app/MusicPlayer
+          xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           app="xtool/MusicPlayer.app"
           xcrun simctl install "$device" "$app"
@@ -160,5 +172,39 @@ jobs:
           [[ "$pid" =~ ^[0-9]+$ ]]
           sleep 4
           kill -0 "$pid"
-          xcrun simctl get_app_container "$device" "$bundle_id" data >/dev/null
-          echo "Fresh $SIM_NAME simulator install and launch passed ($IOS_RUNTIME); no audio was played." >> "$GITHUB_STEP_SUMMARY"
+          container="$(xcrun simctl get_app_container "$device" "$bundle_id" data)"
+          screenshots="$RUNNER_TEMP/ui-preview"
+          mkdir -p "$screenshots"
+          xcrun simctl ui "$device" appearance light
+          xcrun simctl io "$device" screenshot "$screenshots/library-empty.png"
+          xcrun simctl terminate "$device" "$bundle_id"
+
+          # Only the newly created test simulator receives the disposable fixture.
+          library="$container/Library/Application Support/MusicPlayer"
+          mkdir -p "$library"
+          cp -R "$RUNNER_TEMP/ui-preview-library/." "$library/"
+          launch="$(xcrun simctl launch "$device" "$bundle_id")"
+          pid="${launch##*: }"
+          [[ "$pid" =~ ^[0-9]+$ ]]
+          sleep 4
+          kill -0 "$pid"
+          xcrun simctl io "$device" screenshot "$screenshots/library-light.png"
+          xcrun simctl ui "$device" appearance dark
+          sleep 2
+          kill -0 "$pid"
+          xcrun simctl io "$device" screenshot "$screenshots/library-dark.png"
+          echo "Fresh $SIM_NAME simulator install, launch and paused-library screenshot capture passed ($IOS_RUNTIME); no audio was played." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload simulator UI previews
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-ui-previews
+          path: ${{ runner.temp }}/ui-preview/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify the paused mini player is visible in both previews
+        timeout-minutes: 2
+        run: |
+          build_dir="$RUNNER_TEMP/native-import-check"
+          DYLD_LIBRARY_PATH="$build_dir" "$build_dir/check-import" --verify-preview \
+            "$RUNNER_TEMP/ui-preview/library-light.png" "$RUNNER_TEMP/ui-preview/library-dark.png"

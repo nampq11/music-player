@@ -4,54 +4,138 @@ import SwiftUI
 
 struct PlaybackQueueView: View {
     @Environment(PlaybackService.self) private var playback
+    @State private var editMode = EditMode.inactive
+    @State private var showingEarlier = false
 
     var body: some View {
         let entries = playback.queue.entries
         Group {
-            if entries.isEmpty {
+            if let current = playback.queue.currentIndex {
+                List {
+                    if editMode.isEditing {
+                        Section {
+                            // Only the full queue has the same move offsets as PlaybackQueue.
+                            let indexed = entries.indices.lazy.map { (index: $0, entry: entries[$0]) }
+                            ForEach(indexed, id: \.entry.id) { index, entry in
+                                QueueRow(entry: entry, isCurrent: current == index)
+                                    .moveActions(
+                                        index: index, count: entries.count,
+                                        move: playback.moveQueue(fromOffsets:toOffset:))
+                            }
+                            .onMove(perform: playback.moveQueue(fromOffsets:toOffset:))
+                            .onDelete { offsets in playback.removeEntries(offsets.map { entries[$0].id }) }
+                        } header: {
+                            editHeader("Queue Order")
+                        }
+                    } else {
+                        Section("Now Playing") {
+                            browsingRow(entries[current], current: true)
+                        }
+                        if current > 0 {
+                            Section {
+                                DisclosureGroup("Earlier in Queue (\(current))", isExpanded: $showingEarlier) {
+                                    ForEach(entries[..<current]) { entry in browsingRow(entry) }
+                                }
+                            }
+                        }
+                        let upcoming = entries.dropFirst(current + 1)
+                        Section {
+                            if upcoming.isEmpty {
+                                Text(emptyTailMessage).foregroundStyle(.secondary)
+                            } else {
+                                ForEach(upcoming) { entry in browsingRow(entry) }
+                            }
+                        } header: {
+                            editHeader("Up Next")
+                        } footer: {
+                            if !upcoming.isEmpty {
+                                Text(upcoming.count == 1 ? "1 song remaining" : "\(upcoming.count) songs remaining")
+                            }
+                        }
+                    }
+                }
+                .environment(\.editMode, $editMode)
+                .listStyle(.insetGrouped)
+            } else {
                 ContentUnavailableView(
                     "Your queue is empty", systemImage: "list.bullet",
                     description: Text("Play a song or choose Add to Queue from a song’s actions."))
-            } else {
-                List {
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                        let current = entry.id == playback.queue.currentEntryID
-                        Button {
-                            playback.selectEntry(entry.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: current ? "waveform" : "music.note")
-                                    .frame(width: 24)
-                                    .foregroundStyle(current ? Color.accentColor : Color.secondary)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(entry.track.title)
-                                    Text(entry.track.artist).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(current ? "Current song" : "")
-                        .moveActions(
-                            index: index, count: entries.count, move: playback.moveQueue(fromOffsets:toOffset:))
-                    }
-                    .onMove(perform: playback.moveQueue(fromOffsets:toOffset:))
-                    .onDelete { offsets in playback.removeEntries(offsets.map { entries[$0].id }) }
-                }
-                .listStyle(.plain)
             }
         }
-        .navigationTitle("Playback Queue")
-        .toolbar {
-            if !entries.isEmpty { EditButton() }
+        .navigationTitle("Queue")
+    }
+
+    private var emptyTailMessage: LocalizedStringKey {
+        switch playback.queue.repeatMode {
+        case .off: "No more songs in the queue."
+        case .all: "The queue will repeat from the beginning."
+        case .one: "This song will repeat."
         }
+    }
+
+    private func editHeader(_ title: LocalizedStringKey) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Button {
+                editMode = editMode.isEditing ? .inactive : .active
+            } label: {
+                Text(editMode.isEditing ? "Finish Editing" : "Edit")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel(editMode.isEditing ? "Finish editing the queue" : "Edit queue order")
+        }
+        .textCase(nil)
+    }
+
+    private func browsingRow(_ entry: QueueEntry, current: Bool = false) -> some View {
+        QueueRow(entry: entry, isCurrent: current)
+            .swipeActions {
+                Button(role: .destructive) {
+                    playback.removeEntries([entry.id])
+                } label: {
+                    Label("Remove", systemImage: "minus.circle")
+                }
+            }
+    }
+}
+
+private struct QueueRow: View {
+    let entry: QueueEntry
+    let isCurrent: Bool
+    @Environment(LibraryStore.self) private var library
+    @Environment(PlaybackService.self) private var playback
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button {
+            playback.selectEntry(entry.id)
+        } label: {
+            HStack(spacing: 12) {
+                CoverArt(url: library.artworkURL(for: entry.track))
+                    .frame(width: isCurrent ? 56 : 44, height: isCurrent ? 56 : 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.track.title).font(isCurrent ? .headline : .body)
+                    Text(entry.track.artist).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if isCurrent, !typeSize.isAccessibilitySize {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isCurrent ? "Current song" : "")
     }
 }
 
 struct SleepTimerMenu: View {
+    var title: LocalizedStringKey = "Sleep Timer"
     @Environment(PlaybackService.self) private var playback
 
     var body: some View {
@@ -68,7 +152,7 @@ struct SleepTimerMenu: View {
             if let deadline = playback.sleepDeadline {
                 Label("Until \(deadline.formatted(date: .omitted, time: .shortened))", systemImage: "moon.fill")
             } else {
-                Label("Sleep Timer", systemImage: "moon")
+                Label(title, systemImage: "moon")
             }
         }
         .accessibilityLabel("Sleep timer")
