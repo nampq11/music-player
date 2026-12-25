@@ -54,6 +54,21 @@ final class SQLiteCatalog: @unchecked Sendable {
         }
     }
 
+    /// A read-only snapshot validates the current on-disk catalog without changing the owner's revision
+    /// or running a migration. Busy or damaged databases are reported, never silently repaired by the audit.
+    func auditCatalog() throws -> LibraryCatalog {
+        let database = try open(readOnly: true)
+        return try database.transaction(writing: false) {
+            try verifyIntegrity(database)
+            return try SQLiteCatalogRows.load(database, settings: SQLiteCatalogRows.settings(database))
+        }
+    }
+
+    func auditTracks() throws -> [Track] {
+        let database = try open(readOnly: true)
+        return try database.transaction(writing: false) { try SQLiteCatalogRows.tracks(database) }
+    }
+
     /// The in-memory catalog owner supplies its previous snapshot to avoid reloading unrelated rows.
     func save(_ catalog: LibraryCatalog, replacing previous: LibraryCatalog?) throws {
         try lock.withLock {
@@ -89,7 +104,7 @@ final class SQLiteCatalog: @unchecked Sendable {
         defer { try? files.removeItem(at: stage) }
         let stagedIndex = stage.appendingPathComponent(index.lastPathComponent)
         do {
-            let database = try SQLiteConnection(at: stagedIndex, creating: true)
+            let database = try SQLiteConnection(at: stagedIndex, mode: .creating)
             guard try database.query("PRAGMA journal_mode = DELETE", read: { try $0.text(0) }) == ["delete"] else {
                 throw CatalogError.invalidIndex
             }
@@ -114,7 +129,7 @@ final class SQLiteCatalog: @unchecked Sendable {
         try files.moveItem(at: stagedIndex, to: index)
     }
 
-    private func open() throws -> SQLiteConnection {
+    private func open(readOnly: Bool = false) throws -> SQLiteConnection {
         try LibraryStorage.requireDirectory(root)
         guard try LibraryStorage.regularFilePresent(index) else { throw CatalogError.invalidIndex }
         // A rollback journal is expected after an interrupted transaction; SQLite recovers it on open.
@@ -124,12 +139,12 @@ final class SQLiteCatalog: @unchecked Sendable {
                 throw CatalogError.invalidIndex
             }
         }
-        let database = try SQLiteConnection(at: index)
+        let database = try SQLiteConnection(at: index, mode: readOnly ? .readOnly : .existing)
         guard try database.query("PRAGMA application_id", read: { try $0.integer(0) }) == [Self.applicationID],
             try database.query("PRAGMA journal_mode", read: { try $0.text(0) }) == ["delete"]
         else { throw CatalogError.invalidIndex }
         let version = try database.query("PRAGMA user_version", read: { try $0.integer(0) })
-        if version == [1] {
+        if version == [1], !readOnly {
             try database.transaction {
                 // Recheck after acquiring the write lock, in case another opener already upgraded.
                 let current = try database.query("PRAGMA user_version", read: { try $0.integer(0) })

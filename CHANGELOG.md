@@ -9,6 +9,8 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Check local library integrity on demand, optionally verify saved audio digests, and report missing, changed or unindexed files without modifying anything. ([#68](https://github.com/nampq11/music-player/issues/68))
+
 - View embedded track credits, edit and reset local descriptive metadata, and restore edits through metadata backup v4; original media and playback identities stay unchanged. ([#46](https://github.com/nampq11/music-player/issues/46))
 
 - Import local M3U/M3U8 and pathless playlist JSON with a match preview, explicit corrections and repeated entries; export playlist JSON or M3U8 beside a verified user-selected media layout without copying audio. ([#54](https://github.com/nampq11/music-player/issues/54))

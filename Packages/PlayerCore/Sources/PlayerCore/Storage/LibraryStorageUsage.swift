@@ -84,14 +84,14 @@ extension LibraryStorage {
         return result
     }
 
-    private static func hasUUIDFileName(_ name: String, extension ext: String?) -> Bool {
+    static func hasUUIDFileName(_ name: String, extension ext: String?) -> Bool {
         let parts = name.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 2, UUID(uuidString: String(parts[0])) != nil else { return false }
         let suffix = parts[1]
         return ext.map { suffix == $0 } ?? (!suffix.isEmpty && suffix.utf8.isLowercaseAlphanumeric)
     }
 
-    private static func regularSize(_ values: URLResourceValues) -> Int64? {
+    static func regularSize(_ values: URLResourceValues) -> Int64? {
         guard values.isRegularFile == true, values.isSymbolicLink == false,
             let bytes = values.fileSize, bytes >= 0
         else { return nil }

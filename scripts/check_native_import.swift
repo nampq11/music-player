@@ -27,6 +27,46 @@ struct NativeImportCheck {
         if !condition { throw Failure.mismatch(description) }
     }
 
+    /// Inspect only the disposable, silent native fixture and verify no persistent bytes change.
+    private static func checkLibraryAudit(
+        track: Track, storage: LibraryStorage, catalog: LibraryCatalog, original: URL, bytes: Data
+    ) async throws {
+        guard let audio = storage.readableAudioURL(for: track) else { throw Failure.mismatch("audit owned file") }
+        let before = try Data(contentsOf: storage.index)
+        let light = try await storage.audit(tracks: catalog.tracks)
+        try require(light.songs.map(\.status) == [.sizeMatched], "lightweight audit")
+        let deep = try await storage.audit(
+            tracks: catalog.tracks,
+            fingerprint: { url, count in
+                try AudioImport.fingerprint(url, maximumBytes: count)
+            })
+        try require(deep.songs.map(\.status) == [.digestVerified], "native digest audit")
+        var changed = bytes
+        changed[changed.count - 1] ^= 1
+        try changed.write(to: audio)
+        let mismatch = try await storage.audit(
+            tracks: catalog.tracks,
+            fingerprint: { url, count in
+                try AudioImport.fingerprint(url, maximumBytes: count)
+            })
+        try require(mismatch.songs.map(\.status) == [.digestMismatch], "same-length altered bytes")
+        try bytes.write(to: audio)
+        let link = storage.music.appendingPathComponent("\(UUID()).wav")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original)
+        defer { try? FileManager.default.removeItem(at: link) }
+        do {
+            _ = try AudioImport.fingerprint(link)
+            throw Failure.mismatch("fingerprint followed symlink")
+        } catch let error as Failure { throw error } catch {}
+        let unindexed = try await storage.audit(tracks: catalog.tracks)
+        try require(
+            unindexed.unindexed.count == 1 && unindexed.unindexed.first?.isRegular == false,
+            "unindexed link reported without reading it")
+        try require(try Data(contentsOf: storage.index) == before, "audit changed catalog")
+        try require(try Data(contentsOf: original) == bytes && Data(contentsOf: audio) == bytes, "audit changed audio")
+        print("Passed read-only native size and SHA-256 audit, modified bytes, and symlink rejection.")
+    }
+
     /// Reimport identical silent bytes into a fresh sandbox; nothing is played or copied from a real library.
     private static func checkLibraryBackup(track: Track, original: URL, storage: LibraryStorage, root: URL) async throws
     {
@@ -363,6 +403,7 @@ struct NativeImportCheck {
         var catalog = try storage.load()
         try catalog.insert(track)
         try storage.save(catalog)
+        try await checkLibraryAudit(track: track, storage: storage, catalog: catalog, original: source, bytes: bytes)
         try await checkLibraryBackup(track: track, original: source, storage: storage, root: root)
         try await checkPlaylistInterchange(track: track, original: source, storage: storage, root: root)
         let alias = root.appendingPathComponent("A different title.wav")

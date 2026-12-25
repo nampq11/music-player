@@ -10,7 +10,7 @@ public struct PlayEvent: Identifiable, Codable, Equatable, Sendable {
 
 public enum CatalogError: LocalizedError, Equatable {
     case invalidIndex, unknownVersion, invalidName, duplicateName, duplicateTrack, notFound
-    case previousLibrary, storageBusy, storageUnavailable, staleStorage, invalidMetadata
+    case previousLibrary, storageBusy, storageUnavailable, staleStorage, invalidMetadata, staleAudit
 
     public var errorDescription: String? {
         switch self {
@@ -25,6 +25,7 @@ public enum CatalogError: LocalizedError, Equatable {
             "A previous test library was found. Export its metadata with the older app and keep the original audio separately. Use an explicitly prepared fresh test installation. Nothing was removed."
         case .storageBusy: "The library is busy. Try again."
         case .storageUnavailable: "The library could not be saved. Check available storage."
+        case .staleAudit: "The library changed during the check. Run Check Library again."
         case .staleStorage: "The library changed on disk. Close and reopen Fermata before editing."
         }
     }

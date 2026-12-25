@@ -190,3 +190,37 @@ import Testing
         }
     #endif
 }
+
+/// Explicit opt-in synthetic-file metadata check, not an iPhone or real-codec benchmark.
+@Test func libraryAuditScaleBaseline() async throws {
+    guard let raw = ProcessInfo.processInfo.environment["FERMATA_AUDIT_BENCHMARK_TRACKS"] else { return }
+    let count = try #require(Int(raw))
+    try #require([1_000, 10_000].contains(count))
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try LibraryStorage(at: root)
+    let fixture = Data([0, 0, 0, 0])
+    let tracks = try (0..<count).map { index in
+        let id = try #require(UUID(uuidString: String(format: "00000000-0000-4000-8000-%012x", index)))
+        let track = Track(
+            id: id, fileName: "\(id).wav", title: "Synthetic \(index)", artist: "Fixture", album: "Audit",
+            duration: 1, format: "WAV", byteCount: Int64(fixture.count),
+            contentHash: String(format: "%064x", index + 1))
+        try fixture.write(to: #require(store.audioURL(for: track)))
+        return track
+    }
+    let catalog = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode(tracks))
+    try store.save(catalog)
+    var timings: [Double] = []
+    for i in -1..<5 {
+        let start = ContinuousClock.now
+        let report = try await store.audit(tracks: tracks)
+        let elapsed = start.duration(to: .now).components
+        #expect(report.songs.count == count && report.songs.allSatisfy { $0.status == .sizeMatched })
+        #expect(report.unindexed.isEmpty && !report.verifiedContent)
+        if i >= 0 { timings.append(Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15) }
+    }
+    timings.sort()
+    print(String(format: "Audit metadata-only %d tracks median_ms=%.3f", count, timings[2]))
+}
