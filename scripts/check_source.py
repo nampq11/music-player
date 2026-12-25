@@ -125,7 +125,14 @@ def check_preview(image: Path) -> None:
         raise ValueError(f"Library categories are not a horizontal row in {image.name}")
     if not re.search(r"\bpins\b", upper) or "quiet studies" not in upper:
         raise ValueError(f"Missing pinned collection in Library header of {image.name}")
+    if has_global_search_prompt(upper):
+        raise ValueError(f"Global Search field must not appear in the Library header of {image.name}")
     print(f"Verified Library categories, pinned collection, collection actions and paused mini player in {image.name}.")
+
+
+def has_global_search_prompt(text: str) -> bool:
+    # The actual category strip has no commas; the global field prompt does.
+    return re.search(r"\bsongs\s*,\s*albums\s*,?\s*artists\b", text.casefold()) is not None
 
 
 def check_empty_preview(image: Path) -> None:
@@ -136,6 +143,8 @@ def check_empty_preview(image: Path) -> None:
     text = " ".join(text.split())
     if "your library is empty" not in text or "import music from files" not in text:
         raise ValueError(f"Missing empty-library import instructions in {image.name}")
+    if has_global_search_prompt(text):
+        raise ValueError(f"Global Search field must not appear in the empty Library: {image.name}")
     if any(label in text for label in ("play all", "shuffle all", "a quiet orbit")):
         raise ValueError(f"Unexpected playback controls or fixture in empty Library: {image.name}")
     print(f"Verified empty-library guidance without populated playback controls in {image.name}.")

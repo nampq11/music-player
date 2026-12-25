@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from ci_scope import changed_paths, classify, gate_failures
-from check_source import check_preview
+from check_source import check_empty_preview, check_preview
 
 
 class ScopeTests(unittest.TestCase):
@@ -159,8 +159,8 @@ class PreviewGateTests(unittest.TestCase):
 
         header = "level\tleft\ttop\twidth\theight\ttext"
         geometry = "1\t0\t0\t1000\t2000\t"
+        placeholder = [word("Songs,", 100, 120), word("albums,", 250, 120), word("artists", 400, 120)]
         fixture = [
-            word("Songs,", 100, 120), word("albums,", 250, 120), word("artists", 400, 120),
             word("Pins", 40, 300), word("Quiet", 40, 350), word("Studies", 180, 350),
             word("Play", 40, 500), word("All", 180, 500), word("Shuffle", 320, 500), word("All", 500, 500),
             word("A", 100, 1800), word("Quiet", 180, 1800), word("Orbit", 320, 1800),
@@ -168,6 +168,8 @@ class PreviewGateTests(unittest.TestCase):
         categories = [word("Songs", 40, 210), word("Albums", 240, 210), word("Artists", 440, 210)]
         for displayed, valid in (
             ([], False),
+            (placeholder, False),
+            (placeholder + categories, False),
             ([word("Songs", 40, 210), word("Albums", 240, 260), word("Artists", 440, 210)], False),
             (categories, True),
         ):
@@ -179,6 +181,17 @@ class PreviewGateTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             check_preview(Path("synthetic-library.png"))
+
+
+    def test_empty_library_rejects_global_search_prompt(self):
+        empty = "Your library is empty\nImport music from Files to listen offline."
+        for output, valid in ((empty, True), ("Songs, albums, artists\n" + empty, False)):
+            with patch("check_source.subprocess.check_output", return_value=output):
+                if valid:
+                    check_empty_preview(Path("empty-library.png"))
+                else:
+                    with self.assertRaisesRegex(ValueError, "Global Search field"):
+                        check_empty_preview(Path("empty-library.png"))
 
 
 if __name__ == "__main__":

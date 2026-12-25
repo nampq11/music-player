@@ -69,11 +69,9 @@ struct LibraryView: View {
                 NavigationStack { PlaylistsView() }
             }
             Tab(role: .search) {
-                NavigationStack { SearchView(query: $query, recentQueries: $recentQueries) }
+                NavigationStack { searchTab }
             }
         }
-        .searchable(text: $query, prompt: "Songs, albums, artists")
-        .onSubmit(of: .search) { rememberSearch() }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory(isEnabled: playback.currentTrack != nil || library.importReport != nil) {
             NativePlayerAccessory(
@@ -90,18 +88,21 @@ struct LibraryView: View {
                 PlaylistsView()
             }
             legacyTab("Search", icon: "magnifyingglass") {
-                SearchView(query: $query, recentQueries: $recentQueries)
-                    .searchable(
-                        text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Songs, albums, artists"
-                    )
-                    .onSubmit(of: .search) { rememberSearch() }
+                searchTab
             }
         }
     }
 
-    private func rememberSearch() {
-        recentQueries.submit(query, privateListening: library.privateListening)
+    // Scope the global search field to its own tab on both OS layouts.
+    private var searchTab: some View {
+        SearchView(query: $query, recentQueries: $recentQueries)
+            .searchable(
+                text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Songs, albums, artists"
+            )
+            .onSubmit(of: .search) {
+                recentQueries.submit(query, privateListening: library.privateListening)
+            }
     }
 
     private func legacyTab<Content: View>(
