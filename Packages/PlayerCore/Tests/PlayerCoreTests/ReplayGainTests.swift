@@ -41,6 +41,93 @@ import Testing
     #expect(ReplayGainMode.load(from: defaults) == .off)
 }
 
+@Test func playbackModeMigrationPreservesOnlyExplicitGainOptIn() throws {
+    for previous: ReplayGainMode? in [nil, .off, .track, .album] {
+        let name = "PlaybackModeMigration-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        if let previous { previous.save(to: defaults) }
+        let expected: PlaybackMode = (previous == .track || previous == .album) ? .enhanced : .direct
+        #expect(PlaybackMode.load(from: defaults) == expected)
+        #expect(ReplayGainMode.load(from: defaults) == (previous ?? .off))
+        #expect(defaults.string(forKey: "playbackMode") == expected.rawValue)
+        // Migration is recorded once. A later gain choice cannot implicitly switch the mode.
+        ReplayGainMode.track.save(to: defaults)
+        #expect(PlaybackMode.load(from: defaults) == expected)
+        ReplayGainMode.off.save(to: defaults)
+        #expect(PlaybackMode.load(from: defaults) == expected)
+    }
+}
+
+@Test func invalidPlaybackModeNeverEnablesSavedGain() throws {
+    let name = "PlaybackModeInvalid-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    defaults.set("invalid", forKey: "replayGainMode")
+    #expect(PlaybackMode.load(from: defaults) == .direct)
+    ReplayGainMode.album.save(to: defaults)
+    for invalid: Any in ["unknown", 1, true, ["enhanced"]] {
+        defaults.set(invalid, forKey: "playbackMode")
+        let mode = PlaybackMode.load(from: defaults)
+        #expect(mode == .direct)
+        #expect(mode.volume(replayGain: ReplayGainMode.load(from: defaults), tags: ReplayGainTags(albumGain: -9)) == 1)
+    }
+}
+
+@Test func directBypassesAllGainModesAndRetainsSelectionForEnhanced() throws {
+    let tags = ReplayGainTags(trackGain: -12, albumGain: -6, trackPeak: 2, albumPeak: 3)
+    for gain in ReplayGainMode.allCases {
+        #expect(PlaybackMode.direct.volume(replayGain: gain, tags: tags) == 1)
+        #expect(PlaybackMode.direct.volume(replayGain: gain, tags: nil) == 1)
+        #expect(PlaybackMode.enhanced.volume(replayGain: gain, tags: tags) == gain.volume(for: tags))
+    }
+    let name = "PlaybackModeSwitch-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    #expect(PlaybackMode.load(from: defaults) == .direct)
+    PlaybackMode.enhanced.save(to: defaults)
+    ReplayGainMode.album.save(to: defaults)
+    let attenuation = ReplayGainMode.album.volume(for: tags)
+    #expect(attenuation < 1)
+    #expect(PlaybackMode.load(from: defaults).volume(replayGain: .album, tags: tags) == attenuation)
+    PlaybackMode.direct.save(to: defaults)
+    let reopened = try #require(UserDefaults(suiteName: name))
+    let savedGain = ReplayGainMode.load(from: reopened)
+    #expect(savedGain == .album)
+    #expect(PlaybackMode.load(from: reopened).volume(replayGain: savedGain, tags: tags) == 1)
+    PlaybackMode.enhanced.save(to: reopened)
+    #expect(PlaybackMode.load(from: defaults).volume(replayGain: savedGain, tags: tags) == attenuation)
+}
+
+@Test func playbackModeGateAppliesAcrossQueueTransitionsAndRestore() throws {
+    func song(_ gain: Double?) -> Track {
+        let id = UUID()
+        return Track(
+            id: id, fileName: "\(id).wav", title: "Synthetic", artist: "Test", album: "Test",
+            duration: 5, format: "WAV", byteCount: 100, replayGain: gain.map { ReplayGainTags(trackGain: $0) })
+    }
+    let tracks = [song(-6), song(-18), song(nil)]
+    var queue = PlaybackQueue()
+    queue.replace(with: tracks, startingAt: tracks[0].id)
+    let selection = queue.currentEntryID
+    let saved = PlaybackBookmark(queue: queue, position: 2)
+    for expected: Float in [
+        ReplayGainMode.track.volume(for: tracks[0].replayGain),
+        ReplayGainMode.track.volume(for: tracks[1].replayGain), 1,
+    ] {
+        let tags = queue.current?.replayGain
+        #expect(PlaybackMode.direct.volume(replayGain: .track, tags: tags) == 1)
+        #expect(PlaybackMode.enhanced.volume(replayGain: .track, tags: tags) == expected)
+        _ = queue.next()
+    }
+    let restored = try saved.restore(using: tracks)
+    #expect(restored.queue.currentEntryID == selection && restored.position == 2)
+    #expect(PlaybackMode.direct.volume(replayGain: .track, tags: restored.queue.current?.replayGain) == 1)
+    #expect(
+        PlaybackMode.enhanced.volume(replayGain: .track, tags: restored.queue.current?.replayGain)
+            == ReplayGainMode.track.volume(for: tracks[0].replayGain))
+}
+
 private func little32(_ number: Int) -> [UInt8] {
     (0..<4).map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) }
 }

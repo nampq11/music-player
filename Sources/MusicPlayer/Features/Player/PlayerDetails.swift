@@ -225,6 +225,16 @@ struct SettingsView: View {
             }
             Section {
                 Picker(
+                    "Playback mode",
+                    selection: Binding(
+                        get: { playback.playbackMode },
+                        set: { playback.setPlaybackMode($0) }
+                    )
+                ) {
+                    Text("Direct Playback").tag(PlaybackMode.direct)
+                    Text("Enhanced Playback").tag(PlaybackMode.enhanced)
+                }
+                Picker(
                     "ReplayGain",
                     selection: Binding(
                         get: { playback.replayGainMode },
@@ -235,17 +245,24 @@ struct SettingsView: View {
                     Text("Track").tag(ReplayGainMode.track)
                     Text("Album").tag(ReplayGainMode.album)
                 }
+                .disabled(playback.playbackMode == .direct)
                 if library.isRefreshingReplayGain {
                     ProgressView("Refreshing ReplayGain tags…")
                 } else if library.tracks.contains(where: { $0.replayGain == nil }) {
                     Button("Refresh ReplayGain Tags") { Task { await library.refreshReplayGainTags() } }
                 }
             } header: {
-                Text("ReplayGain (attenuation only)")
+                Text("Audio processing")
             } footer: {
-                Text(
-                    "Reduces louder tagged songs without boosting quieter songs. Falls back to the other gain or full player volume. Off restores original playback volume."
-                )
+                if playback.playbackMode == .direct {
+                    Text(
+                        "Direct Playback bypasses optional audio processing. Your ReplayGain selection is remembered for Enhanced Playback."
+                    )
+                } else {
+                    Text(
+                        "ReplayGain reduces louder tagged songs without boosting quieter songs. Falls back to the other gain or full player volume. Off disables ReplayGain."
+                    )
+                }
             }
             Section {
                 LabeledContent("Songs", value: String(library.tracks.count))

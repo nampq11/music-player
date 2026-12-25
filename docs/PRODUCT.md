@@ -18,7 +18,7 @@ A standalone local music player for people who own or are authorized to use thei
 - Maintain editable local playlists, favorites, recent songs (distinct) and history (repeated playback starts). Keep the newest 500 events. Clearing history also clears recents without changing playlists or audio.
 - Back up local library organization through Files without an account. Recovery requires authorized original audio and an explicit preview and confirmation; it never recreates music from names or alters audio.
 - Show local library storage usage and support confirmed multi-song removal. The app never cleans unindexed files automatically or deletes source files in Files.
-- Present factual container/codec properties and the negotiated audio-session rate. Optional ReplayGain attenuation is disabled by default; when enabled, reduce playback volume from supported track or album metadata without boosting quieter songs or changing stored audio. Do not promise full normalization, gapless transitions, EQ, bit-perfect output or improved sound without verification.
+- Present factual container/codec properties and the negotiated audio-session rate. Direct Playback bypasses optional processing regardless of saved gain selections. Only Enhanced Playback permits optional ReplayGain attenuation, with Off as the default gain selection. When enabled, reduce playback volume from supported track or album metadata without boosting quieter songs or changing stored audio. Do not promise full normalization, gapless transitions, EQ, bit-perfect output or improved sound without verification.
 
 ## Acceptance
 

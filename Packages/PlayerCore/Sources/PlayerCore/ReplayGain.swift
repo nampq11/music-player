@@ -1,5 +1,31 @@
 import Foundation
 
+public enum PlaybackMode: String, CaseIterable, Sendable {
+    case direct, enhanced
+
+    private static let preferenceKey = "playbackMode"
+
+    public static func load(from defaults: UserDefaults = .standard) -> Self {
+        if let stored = defaults.object(forKey: preferenceKey) {
+            return (stored as? String).flatMap(Self.init(rawValue:)) ?? .direct
+        }
+        // A previous explicit ReplayGain selection was already consent to attenuation.
+        // Record the mode once so a later saved gain cannot implicitly enable processing.
+        let mode: Self = ReplayGainMode.load(from: defaults) == .off ? .direct : .enhanced
+        mode.save(to: defaults)
+        return mode
+    }
+
+    public func save(to defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.preferenceKey)
+    }
+
+    /// Optional processing has one gate, irrespective of the saved ReplayGain selection.
+    public func volume(replayGain: ReplayGainMode, tags: ReplayGainTags?) -> Float {
+        self == .direct ? 1 : replayGain.volume(for: tags)
+    }
+}
+
 public enum ReplayGainMode: String, CaseIterable, Sendable {
     case off, track, album
 
