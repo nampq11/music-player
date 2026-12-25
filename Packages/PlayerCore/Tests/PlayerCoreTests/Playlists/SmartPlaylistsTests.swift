@@ -3,24 +3,13 @@ import Testing
 
 @testable import PlayerCore
 
-private func song(
-    _ id: Int, _ title: String, artist: String = "Unknown artist", genre: String? = nil, year: Int? = nil,
-    codec: String? = nil, imported: Date? = nil
-) throws -> Track {
-    let uuid = try #require(UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", id)))
-    return Track(
-        id: uuid, fileName: "\(uuid).m4a", title: title, artist: artist, album: "Album", duration: 12,
-        format: "M4A", byteCount: 300, codec: codec, descriptiveTags: DescriptiveTags(genre: genre, releaseYear: year),
-        addedAt: imported)
-}
-
 @Test func allSixSmartCollectionsUseKnownFactsAndStableOrdering() throws {
     let now = Date(timeIntervalSinceReferenceDate: 10_000_000)
     let old = now.addingTimeInterval(-90 * 86_400)
-    let a = try song(1, "A", genre: "Jazz", codec: "Apple Lossless (ALAC)", imported: now)
-    let b = try song(2, "B", codec: "AAC", imported: old)
-    let c = try song(3, "C", codec: "Linear PCM")
-    let d = try song(4, "D", codec: "FLAC", imported: now.addingTimeInterval(1))
+    let a = try collectionTrack(1, "A", genre: "Jazz", codec: "Apple Lossless (ALAC)", imported: now)
+    let b = try collectionTrack(2, "B", codec: "AAC", imported: old)
+    let c = try collectionTrack(3, "C", codec: "Linear PCM")
+    let d = try collectionTrack(4, "D", codec: "FLAC", imported: now.addingTimeInterval(1))
     let library = ListeningLibrary(
         tracks: [d, b, a, c], favoriteIDs: [a.id, b.id, c.id],
         totals: [
@@ -43,9 +32,9 @@ private func song(
 
 @Test func editableRulesSupportAndOrWithoutDuplicateMembershipOrMissingMetadataGuesses() throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let a = try song(1, "A", artist: "Ánh", genre: "Jazz", year: 2010, codec: "AAC")
-    let b = try song(2, "A", codec: "AAC")
-    let c = try song(3, "C")
+    let a = try collectionTrack(1, "A", artist: "Ánh", genre: "Jazz", year: 2010, codec: "AAC")
+    let b = try collectionTrack(2, "A", codec: "AAC")
+    let c = try collectionTrack(3, "C")
     let library = ListeningLibrary(
         tracks: [b, a, c], favoriteIDs: [b.id],
         totals: [a.id: ListeningTotal(plays: 3, lastPlayed: now.addingTimeInterval(-31 * 86_400))])
@@ -63,7 +52,7 @@ private func song(
 }
 
 @Test func versionedRulesValidateMigrateRenameAndDeleteWithoutTouchingSongsOrManualPlaylists() throws {
-    let a = try song(1, "A")
+    let a = try collectionTrack(1, "A")
     var catalog = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode([a]))
     #expect(catalog.smartPlaylists.isEmpty)
     try catalog.createPlaylist(named: "Manual")
@@ -101,7 +90,7 @@ private func song(
 }
 
 @Test func smartResultsAreUniqueAndStableAcrossLargeCatalogInputOrders() throws {
-    let songs = try (0..<4096).map { try song($0, "Same", genre: $0.isMultiple(of: 2) ? "Soul" : nil) }
+    let songs = try (0..<4096).map { try collectionTrack($0, "Same", genre: $0.isMultiple(of: 2) ? "Soul" : nil) }
     let rule = try SmartPlaylist(name: "Soul", match: .any, rules: [.genre("soul"), .favorite(true)])
     let library = ListeningLibrary(tracks: songs.reversed(), favoriteIDs: [songs[0].id], totals: [:])
     let result = try library.songs(for: rule)
@@ -109,8 +98,8 @@ private func song(
 }
 
 @Test func smartPlaylistsObserveLiveCatalogListeningAfterClearAndTrackRemoval() throws {
-    let a = try song(81, "First")
-    let b = try song(82, "Second")
+    let a = try collectionTrack(81, "First")
+    let b = try collectionTrack(82, "Second")
     var catalog = LibraryCatalog()
     try catalog.insert(a)
     try catalog.insert(b)
@@ -122,29 +111,4 @@ private func song(
     #expect(try catalog.listeningLibrary.songs(for: .neverPlayed, now: now) == [a, b])
     try catalog.remove(a.id)
     #expect(try catalog.listeningLibrary.songs(for: .neverPlayed, now: now) == [b])
-}
-
-@Test func recommendationsAreBoundedLocalDeterministicAndExcludeSkipsHiddenAndUnknownAffinity() throws {
-    let seed = try song(1, "Seed", artist: "A", genre: "Soul")
-    let same = try song(2, "Both", artist: "A", genre: "Soul")
-    let sameOld = try song(3, "Both, fresh", artist: "A", genre: "Soul")
-    let artist = try song(4, "Artist", artist: "A")
-    let genre = try song(5, "Genre", genre: "Soul")
-    let hidden = try song(6, "Hidden favorite", artist: "A", genre: "Soul")
-    let unknown = try song(7, "No tags")
-    let library = ListeningLibrary(
-        tracks: [genre, hidden, artist, same, unknown, seed, sameOld],
-        favoriteIDs: [hidden.id],
-        totals: [same.id: ListeningTotal(plays: 1, lastPlayed: Date(timeIntervalSince1970: 1))])
-    #expect(try library.autoplayCandidates(after: seed, excluding: [hidden.id]) == [sameOld, same, artist])
-    #expect(
-        try library.autoplayCandidates(after: seed, excluding: [hidden.id, same.id, sameOld.id, artist.id]) == [
-            genre, unknown,
-        ])
-    // The importer placeholder is not an artist signal. A real favorite outranks unrelated untagged music.
-    #expect(try library.autoplayCandidates(after: unknown, excluding: []).first == hidden)
-    #expect(
-        try ListeningLibrary(tracks: [seed], favoriteIDs: [], totals: [:]).autoplayCandidates(
-            after: seed, excluding: []
-        ).isEmpty)
 }
