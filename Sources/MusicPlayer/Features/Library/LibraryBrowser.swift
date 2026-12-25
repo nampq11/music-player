@@ -194,7 +194,7 @@ struct ArtistLabel: View {
         let size: CGFloat = compact ? 34 : 42
         HStack(spacing: 10) {
             Image(systemName: "person")
-                .font(.body)
+                .font(.system(size: 20))
                 .foregroundStyle(.tint)
                 .frame(width: size, height: size)
                 .background(.tint.opacity(0.09), in: Circle())
