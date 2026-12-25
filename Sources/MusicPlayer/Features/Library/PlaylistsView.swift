@@ -152,7 +152,7 @@ struct PlaylistsView: View {
     }
 }
 
-private struct PlaylistDetail: View {
+struct PlaylistDetail: View {
     let id: UUID
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
@@ -225,6 +225,7 @@ private struct PlaylistActions: View {
                 QueueActions { library.songs(in: [playlist]) }
                 Divider()
             }
+            PinAction(target: .playlist(playlist.id))
             Button("Rename Playlist…", systemImage: "pencil") {
                 name = playlist.name
                 renaming = true

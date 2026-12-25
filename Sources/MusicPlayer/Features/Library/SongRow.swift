@@ -99,6 +99,7 @@ struct SongRow: View {
                     .compactMap { $0 }.joined(separator: ", "))
             Menu {
                 QueueActions { [track] }
+                PinAction(target: .song(track.id))
                 Button {
                     library.toggleFavorite(track.id)
                 } label: {

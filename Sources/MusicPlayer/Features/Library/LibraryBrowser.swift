@@ -30,12 +30,15 @@ struct LibraryBrowser: View {
     @State private var selectedSection: LibrarySection?
     @State private var destination: Destination?
 
-    private enum Destination: Hashable { case customize, settings }
+    private enum Destination: Hashable { case customize, settings, pins }
 
     private var section: LibrarySection { selectedSection ?? display.defaultSection }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            if !library.pins.isEmpty {
+                LibraryPinsStrip { destination = .pins }
+            }
             if library.tracks.isEmpty {
                 ContentUnavailableView {
                     Label("Your library is empty", systemImage: "music.note")
@@ -75,6 +78,7 @@ struct LibraryBrowser: View {
                         }
                         Divider()
                     }
+                    Button("Manage Pins", systemImage: "pin") { destination = .pins }
                     Button("Customize Library", systemImage: "slider.horizontal.3") { destination = .customize }
                     Button("Settings", systemImage: "gearshape") { destination = .settings }
                 } label: {
@@ -92,6 +96,7 @@ struct LibraryBrowser: View {
             switch target {
             case .customize: LibraryDisplaySettingsView()
             case .settings: SettingsView()
+            case .pins: ManagePinsView()
             }
         }
     }
@@ -273,15 +278,31 @@ struct SongCollection: View {
         .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if case .album = kind, !tracks.isEmpty {
+            if let target = pinTarget(for: tracks) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        QueueActions { tracks }
+                        if case .album = kind, !tracks.isEmpty {
+                            QueueActions { tracks }
+                        }
+                        PinAction(target: target)
                     } label: {
-                        Label("Album actions", systemImage: "ellipsis")
+                        Label("Collection actions", systemImage: "ellipsis")
                     }
                 }
             }
+        }
+    }
+
+    private func pinTarget(for tracks: [Track]) -> LibraryPinTarget? {
+        switch kind {
+        case .album:
+            (tracks.first(where: { $0.artworkAvailable == true }) ?? tracks.first).map { .album($0.id) }
+        case .artist:
+            tracks.first.map { .artist($0.id) }
+        case .favorites:
+            .favorites
+        case .recent:
+            .recent
         }
     }
 

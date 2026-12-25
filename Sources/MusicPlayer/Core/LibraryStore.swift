@@ -20,6 +20,7 @@ final class LibraryStore {
     var checkpointDirectory: URL? { storage?.root }
     var tracks: [Track] { catalog.tracks }
     var playlists: [Playlist] { catalog.playlists }
+    var pins: [LibraryPin] { catalog.pins }
     var favoriteIDs: Set<UUID> { catalog.favoriteIDs }
     var history: [PlayEvent] { catalog.history }
     var recentlyPlayed: [Track] { catalog.recentlyPlayed }
@@ -190,6 +191,15 @@ final class LibraryStore {
             errorMessage = "No songs were removed. \(error.localizedDescription)"
             return false
         }
+    }
+
+    func isPinned(_ target: LibraryPinTarget) -> Bool { catalog.isPinned(target) }
+    func setPinned(_ pinned: Bool, target: LibraryPinTarget) { edit { try $0.setPinned(pinned, target: target) } }
+    func removePin(_ id: UUID) { edit { $0.removePin(id) } }
+    func movePins(fromOffsets offsets: IndexSet, toOffset destination: Int, expected: [UUID]) {
+        // A background catalog change must not reinterpret move offsets for different pins.
+        guard catalog.pins.map(\.id) == expected else { return }
+        edit { $0.movePins(fromOffsets: offsets, toOffset: destination) }
     }
 
     func toggleFavorite(_ trackID: UUID) { edit { try $0.toggleFavorite(trackID) } }

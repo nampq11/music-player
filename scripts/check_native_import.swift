@@ -23,6 +23,7 @@ struct NativeImportCheck {
         try source.createPlaylist(named: "Offline")
         try source.addTrack(track.id, to: source.playlists[0].id)
         try source.toggleFavorite(track.id)
+        try source.setPinned(true, target: .song(track.id))
         let exported = try await BackupFiles.export(catalog: source, order: .artist, storage: storage)
         let file = root.appendingPathComponent("Backup.json")
         try exported.write(to: file)
@@ -36,7 +37,7 @@ struct NativeImportCheck {
         let restored = try preview.restore(replacing: target, in: replacement)
         try require(
             restored.tracks == [newTrack] && restored.playlists[0].trackIDs == [newTrack.id]
-                && restored.favoriteIDs == [newTrack.id] && restored.songOrder == .artist,
+                && restored.favoriteIDs == [newTrack.id] && restored.songOrder == .artist && restored.pins.isEmpty,
             "native backup restores organization only")
         try require(try replacement.load() == restored, "restored organization persisted")
         guard let owned = replacement.readableAudioURL(for: newTrack) else { throw Failure.mismatch("stored song") }
@@ -232,8 +233,12 @@ struct NativeImportCheck {
         try catalog.createPlaylist(named: "Sample playlist")
         if let playlist = catalog.playlists.first {
             try catalog.addTrack(selected.id, to: playlist.id)
+            try catalog.setPinned(true, target: .playlist(playlist.id))
         }
+        try catalog.setPinned(true, target: .album(selected.id))
+        try catalog.movePins(fromOffsets: IndexSet(integer: 1), toOffset: 0)
         try storage.save(catalog)
+        try require(try storage.load().pins == catalog.pins, "preview pin order persisted")
         var queue = PlaybackQueue()
         queue.replace(with: catalog.tracks, startingAt: selected.id)
         let checkpoints = PlaybackCheckpointStore(directory: root)
