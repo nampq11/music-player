@@ -115,8 +115,13 @@ final class PlaybackService {
     }
 
     func select(_ track: Track, from tracks: [Track]) {
-        guard let offset = tracks.firstIndex(where: { $0.id == track.id }) else { return }
-        editQueue(.selection(offset: offset, in: tracks))
+        guard let index = tracks.firstIndex(where: { $0.id == track.id }) else { return }
+        select(at: index, from: tracks)
+    }
+
+    func select(at index: Int, from tracks: [Track]) {
+        guard tracks.indices.contains(index) else { return }
+        editQueue(.selection(offset: index, in: tracks))
     }
 
     func selectEntry(_ id: UUID) {
@@ -182,7 +187,7 @@ final class PlaybackService {
             loadPlaying = true
         case .selection(let offset, let tracks):
             let policy = policyForNewOrder(queue.isShuffled)
-            queue.replace(with: tracks, startingAt: tracks[offset].id, policy: policy)
+            queue.replace(with: tracks, startingAtOffset: offset, policy: policy)
             resetAutoplaySession()
             loadPlaying = true
         case .remove(let ids):

@@ -7,6 +7,7 @@ struct PlaylistsView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.libraryDisplay) private var display
+    @State private var merging = false
     @State private var creating = false
     @State private var creatingFolder = false
     @State private var name = ""
@@ -33,12 +34,16 @@ struct PlaylistsView: View {
                     Menu {
                         Button("New Playlist…", systemImage: "music.note.list") { beginCreating() }
                         Button("New Folder…", systemImage: "folder.badge.plus") { beginCreating(folder: true) }
+                        if library.playlists.count > 1 {
+                            Button("Merge Playlists…", systemImage: "rectangle.stack.badge.plus") { merging = true }
+                        }
                     } label: {
                         Label("Create playlist or folder", systemImage: "plus")
                     }
                 }
             }
         }
+        .sheet(isPresented: $merging) { CombinePlaylistsView(folderID: folderID) }
         .alert(creatingFolder ? "New Folder" : "New Playlist", isPresented: $creating) {
             TextField(creatingFolder ? "Folder name" : "Playlist name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -80,7 +85,7 @@ struct PlaylistsView: View {
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.bottom, 8)
-                    if library.playlists.contains(where: { !$0.trackIDs.isEmpty }) {
+                    if library.playlists.contains(where: { !$0.entries.isEmpty }) {
                         CollectionPlaybackControls(collection: "Your playlists", compact: true) {
                             library.songs(in: library.playlists)
                         }
@@ -179,14 +184,14 @@ struct PlaylistsView: View {
                 } label: {
                     HStack(spacing: 12) {
                         if display.showsArtwork {
-                            let cover = playlist.trackIDs.lazy.compactMap { artwork[$0] }.first
+                            let cover = playlist.entries.lazy.compactMap { artwork[$0.trackID] }.first
                             CoverArt(url: cover.flatMap { library.artworkURL(for: $0) }, placeholder: "music.note.list")
                                 .frame(width: coverSize, height: coverSize)
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             Text(playlist.name).font(
                                 typeSize.isAccessibilitySize ? .body : .subheadline.weight(.medium))
-                            Text(songCountLabel(playlist.trackIDs.count)).font(.caption).foregroundStyle(.secondary)
+                            Text(songCountLabel(playlist.entries.count)).font(.caption).foregroundStyle(.secondary)
                         }
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     }
@@ -218,6 +223,8 @@ struct PlaylistsView: View {
 
 struct PlaylistDetail: View {
     let id: UUID
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dismiss) private var dismiss
@@ -229,8 +236,12 @@ struct PlaylistDetail: View {
             let songs = library.songs(in: [playlist])
             ScopedTrackSearch(tracks: songs) { query, scopes in
                 let editableOrder = !query.isFiltered && (query.sort == .relevance || query.sort == .collection)
+                let visible = editableOrder ? playlist.entries : playlist.projectedEntries(for: scopes.results)
                 List {
-                    if !songs.isEmpty {
+                    if selecting {
+                        PlaylistBulkControls(
+                            playlist: playlist, visible: visible, manualOrder: editableOrder, selected: $selected)
+                    } else if !songs.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             let layout =
                                 typeSize.isAccessibilitySize
@@ -258,37 +269,59 @@ struct PlaylistDetail: View {
                         }
                         .listRowSeparator(.hidden)
                     }
-                    NavigationLink {
-                        PlaylistMembership(id: id)
-                    } label: {
-                        Label("Manage songs", systemImage: "plus.circle")
+                    if !selecting {
+                        NavigationLink {
+                            PlaylistMembership(id: id)
+                        } label: {
+                            Label("Manage songs", systemImage: "plus.circle")
+                        }
                     }
                     if scopes.results.isEmpty {
                         Text(songs.isEmpty ? "No songs in this playlist." : "No matching songs.").foregroundStyle(
                             .secondary)
+                    } else if selecting {
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
+                            MembershipSelectionRow(
+                                title: scopes.results[index].title,
+                                detail: "\(scopes.results[index].artist) · Entry \(index + 1)",
+                                isSelected: selected.contains(entry.id)
+                            ) {
+                                if selected.remove(entry.id) == nil { selected.insert(entry.id) }
+                            }
+                        }
                     } else if editableOrder {
                         let move: (IndexSet, Int) -> Void = {
-                            library.moveTracks(in: id, fromOffsets: $0, toOffset: $1, expected: songs.map(\.id))
+                            library.moveTracks(in: id, fromOffsets: $0, toOffset: $1, expected: playlist.entries)
                         }
-                        ForEach(Array(songs.enumerated()), id: \.element.id) { index, track in
-                            SongRow(track: track, playlistID: id) { playback.select(track, from: songs) }
-                                .moveActions(index: index, count: songs.count, move: move)
-                        }
-                        .onMove(perform: move)
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
+                            entryRow(entry, index: index, tracks: scopes.results)
+                                .moveActions(index: index, count: visible.count, move: move)
+                        }.onMove(perform: move)
                     } else {
-                        ForEach(scopes.results) { track in
-                            SongRow(track: track, playlistID: id) { playback.select(track, from: scopes.results) }
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, entry in
+                            entryRow(entry, index: index, tracks: scopes.results)
                         }
                     }
                 }
                 .listStyle(.plain)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        if editableOrder && songs.count > 1 { EditButton() }
-                        PlaylistActions(
-                            playlist: playlist, queueTracks: scopes.results,
-                            queueScope: query.isFiltered ? "Results" : nil
-                        ) { dismiss() }
+                        if selecting {
+                            Button("Done") {
+                                selecting = false
+                                selected = []
+                            }
+                        } else {
+                            if editableOrder && songs.count > 1 { EditButton() }
+                            PlaylistActions(
+                                playlist: playlist, queueTracks: scopes.results,
+                                queueScope: query.isFiltered ? "Results" : nil,
+                                selectEntries: {
+                                    selecting = true
+                                    selected = []
+                                }
+                            ) { dismiss() }
+                        }
                     }
                 }
             }
@@ -299,13 +332,23 @@ struct PlaylistDetail: View {
             ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list")
         }
     }
+    private func entryRow(_ entry: PlaylistEntry, index: Int, tracks: [Track]) -> some View {
+        SongRow(
+            track: tracks[index],
+            removeFromPlaylist: { library.removeEntries([entry.id], from: id) },
+            play: { playback.select(at: index, from: tracks) })
+
+    }
+
 }
 
 private struct PlaylistActions: View {
     let playlist: Playlist
     var queueTracks: [Track]? = nil
     var queueScope: String? = nil
+    var selectEntries: (() -> Void)?
     var didDelete: () -> Void = {}
+    @State private var duplicating = false
     @Environment(LibraryStore.self) private var library
     @State private var moving = false
     @State private var renaming = false
@@ -314,10 +357,17 @@ private struct PlaylistActions: View {
 
     var body: some View {
         Menu {
-            if !(queueTracks?.isEmpty ?? playlist.trackIDs.isEmpty) {
+            if !(queueTracks?.isEmpty ?? playlist.entries.isEmpty) {
                 QueueActions(scope: queueScope) { queueTracks ?? library.songs(in: [playlist]) }
                 Divider()
             }
+            if let selectEntries, !playlist.entries.isEmpty {
+                Button("Select Entries…", systemImage: "checklist", action: selectEntries)
+            }
+            if library.playlistUndo?.includes(playlist.id) == true {
+                Button("Undo Membership Edit", systemImage: "arrow.uturn.backward", action: library.undoMembership)
+            }
+            Button("Duplicate Playlist…", systemImage: "plus.square.on.square") { duplicating = true }
             PinAction(target: .playlist(playlist.id))
             if !library.folders.isEmpty { Button("Move to Folder…", systemImage: "folder") { moving = true } }
             Button("Rename Playlist…", systemImage: "pencil") {
@@ -332,6 +382,7 @@ private struct PlaylistActions: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Actions for \(playlist.name)")
+        .sheet(isPresented: $duplicating) { CombinePlaylistsView(folderID: playlist.folderID, original: playlist) }
         .sheet(isPresented: $moving) {
             FolderMovePicker(currentParent: playlist.folderID) { library.movePlaylist(playlist.id, toFolder: $0) }
         }
@@ -357,6 +408,8 @@ private struct PlaylistActions: View {
 
 private struct PlaylistMembership: View {
     let id: UUID
+    @State private var removeID: UUID?
+    @State private var confirmingRemoval = false
     @Environment(LibraryStore.self) private var library
     @Environment(\.libraryDisplay) private var display
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -369,11 +422,11 @@ private struct PlaylistMembership: View {
                         description: Text("Import music from the Library tab first."))
                 } else {
                     ScopedTrackSearch(tracks: library.tracks, membership: true) { _, scopes in
-                        let members = Set(playlist.trackIDs)
+                        let members = Dictionary(grouping: playlist.entries, by: \.trackID)
                         if scopes.results.isEmpty {
                             ContentUnavailableView("No matching songs", systemImage: "magnifyingglass")
                         } else {
-                            List(scopes.results) { track in membershipRow(track, included: members.contains(track.id)) }
+                            List(scopes.results) { track in membershipRow(track, entries: members[track.id] ?? []) }
                                 .listStyle(.plain)
                         }
                     }
@@ -383,11 +436,28 @@ private struct PlaylistMembership: View {
             }
         }
         .navigationTitle("Manage songs")
+        .confirmationDialog("Remove one playlist entry?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("Remove Last Occurrence", role: .destructive) {
+                if let removeID { library.removeEntries([removeID], from: id) }
+            }
+        } message: {
+            Text(
+                "Other occurrences and the audio file are kept. To choose a different occurrence, use Select Entries in the playlist."
+            )
+        }
     }
 
-    private func membershipRow(_ track: Track, included: Bool) -> some View {
-        Button {
-            if included { library.removeTrack(track.id, from: id) } else { library.addTrack(track.id, to: id) }
+    private func membershipRow(_ track: Track, entries: [PlaylistEntry]) -> some View {
+        let included = !entries.isEmpty
+        return Button {
+            if let last = entries.last {
+                removeID = last.id
+                confirmingRemoval = true
+            } else {
+                do { try library.changeMembership { try $0.addTrack(track.id, to: id) } } catch {
+                    library.errorMessage = error.localizedDescription
+                }
+            }
         } label: {
             HStack {
                 VStack(alignment: .leading) {
@@ -397,6 +467,7 @@ private struct PlaylistMembership: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if entries.count > 1 { Text("×\(entries.count)").font(.subheadline) }
                 Image(systemName: included ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(included ? Color.accentColor : Color.secondary)
             }
@@ -404,7 +475,7 @@ private struct PlaylistMembership: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(included ? "Included" : "Not included")
+        .accessibilityValue(included ? "\(entries.count) entries" : "Not included")
         .accessibilityHint(included ? "Removes from playlist" : "Adds to playlist")
     }
 }
