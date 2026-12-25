@@ -145,7 +145,7 @@ def main() -> None:
     assert ".iOS(.v18)" in manifest
     assert not list(ROOT.rglob("*.xcodeproj")), "Unexpected Xcode project"
 
-    for document in [ROOT / "AGENTS.md", ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]:
+    for document in [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "CHANGELOG.md", *sorted((ROOT / "docs").rglob("*.md"))]:
         content = document.read_text()
         for link in re.findall(r"\[[^\]]+\]\(([^)]+)\)", content):
             if "://" not in link and not link.startswith("#"):
