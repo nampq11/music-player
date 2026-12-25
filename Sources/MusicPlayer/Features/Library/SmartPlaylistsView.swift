@@ -108,6 +108,7 @@ struct SmartPlaylistDetail: View {
         }
         .listStyle(.plain)
         .navigationTitle(title)
+        .modifier(QueueUndoToolbar())
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

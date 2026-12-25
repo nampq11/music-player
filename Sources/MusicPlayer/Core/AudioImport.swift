@@ -157,6 +157,7 @@ enum AudioImport {
                 let tags = try? await readLibraryTags(in: asset)
                 let descs = (try? await stream.load(.formatDescriptions)) ?? []
                 let asbd = descs.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee }
+                let estimatedBitrate = try? await stream.load(.estimatedDataRate)
                 let rate = asbd?.mSampleRate
                 let channelCount = Int(asbd?.mChannelsPerFrame ?? 0)
                 let bits = Int(asbd?.mBitsPerChannel ?? 0)
@@ -172,6 +173,7 @@ enum AudioImport {
                     sampleRate: rate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
                     codec: asbd.map { codecName($0.mFormatID) },
                     channels: channelCount > 0 ? channelCount : nil, bitDepth: bits > 0 ? bits : nil,
+                    estimatedBitrate: estimatedBitrate.map { Double($0) },
                     contentHash: digest, artworkAvailable: artwork, albumTags: tags?.album, replayGain: replayGain,
                     descriptiveTags: tags?.descriptive, addedAt: Date())
             } catch {

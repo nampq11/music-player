@@ -62,6 +62,7 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("Playback History")
+        .modifier(QueueUndoToolbar())
         .confirmationDialog(
             "Remove this recorded play?",
             isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
@@ -134,7 +135,9 @@ struct ListeningOverviewView: View {
                         List {
                             CollectionPlaybackControls(collection: "Top Tracks") { ranked }
                             SongRows(tracks: ranked)
-                        }.navigationTitle("Top Tracks")
+                        }
+                        .navigationTitle("Top Tracks")
+                        .modifier(QueueUndoToolbar())
                     }
                 }
                 let groups = report.groups(in: library.tracks)

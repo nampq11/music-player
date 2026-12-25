@@ -21,7 +21,7 @@ struct NativeImportCheck {
         var source = LibraryCatalog()
         try source.insert(track)
         try source.createPlaylist(named: "Offline")
-        try source.addTrack(track.id, to: source.playlists[0].id)
+        try source.addTracks([track.id, track.id], to: source.playlists[0].id, duplicates: .addAnyway)
         try source.toggleFavorite(track.id)
         try source.setPinned(true, target: .song(track.id))
         let exported = try await BackupFiles.export(catalog: source, order: .artist, storage: storage)
@@ -36,7 +36,8 @@ struct NativeImportCheck {
         try require(preview.missing.isEmpty && newTrack.id != track.id, "verified bytes remap new identity")
         let restored = try preview.restore(replacing: target, in: replacement)
         try require(
-            restored.tracks == [newTrack] && restored.playlists[0].trackIDs == [newTrack.id]
+            restored.tracks == [newTrack] && restored.playlists[0].trackIDs == [newTrack.id, newTrack.id]
+                && restored.playlists[0].entries.map(\.id) == source.playlists[0].entries.map(\.id)
                 && restored.favoriteIDs == [newTrack.id] && restored.songOrder == .artist && restored.pins.isEmpty,
             "native backup restores organization only")
         try require(try replacement.load() == restored, "restored organization persisted")
@@ -274,6 +275,13 @@ struct NativeImportCheck {
         try require(try Data(contentsOf: copy) == bytes, "copy must match original")
         try require(track.format == "WAV" && track.codec == "Linear PCM", "actual container and codec")
         try require(track.sampleRate == 44_100 && track.channels == 1 && track.bitDepth == 16, "PCM format")
+        try require(track.sourceEncoding == .lossless, "classify the observed PCM stream")
+        guard let audioStream = try await LocalAudioAsset.open(source).loadTracks(withMediaType: .audio).first else {
+            throw Failure.mismatch("missing silent PCM stream")
+        }
+        let reportedBitrate = try? await audioStream.load(.estimatedDataRate)
+        let expectedBitrate = reportedBitrate.flatMap { $0.isFinite && $0 > 0 ? Double($0) : nil }
+        try require(track.estimatedBitrate == expectedBitrate, "persist only a reported audio stream bitrate")
         try require(abs(track.duration - 0.1) <= 1 / 44_100.0 && track.byteCount == bytes.count, "source length")
         try require(track.albumTags == AlbumTags(), "untagged local file was inspected")
         try require(track.replayGain == ReplayGainTags(), "untagged ReplayGain header was inspected")
@@ -302,6 +310,21 @@ struct NativeImportCheck {
         let files = try manager.contentsOfDirectory(at: storage.music, includingPropertiesForKeys: nil)
         try require(files.map(\.lastPathComponent) == [track.fileName], "no leaked failed/duplicate copies")
         try require(try storage.load().tracks == [track], "catalog reload")
+
+        var queue = PlaybackQueue()
+        queue.startCollection([track, track], shuffled: true)
+        queue.selectEntry(queue.entries[1].id)
+        let expected = queue
+        let position = track.duration / 2
+        guard let bookmark = PlaybackBookmark(beforeEditing: queue, position: position),
+            queue.clearKeepingCurrent(ifMatching: expected)
+        else { throw Failure.mismatch("queue edit snapshot") }
+        let recovered = try await bookmark.recoverQueue(using: catalog.tracks, in: storage, excluding: [])
+        try require(
+            recovered.queue.entries == expected.entries && recovered.queue.currentEntryID == expected.currentEntryID
+                && recovered.queue.isShuffled && recovered.position == position && recovered.missingOccurrences == 0,
+            "queue recovery of both occurrences of an imported silent file")
+        try require(try Data(contentsOf: source) == bytes, "queue recovery did not rewrite the original")
         try catalog.remove(track.id)
         try storage.save(catalog)
         try storage.discard(track)

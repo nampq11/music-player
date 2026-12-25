@@ -17,7 +17,7 @@ struct SongRows: View {
 struct SongRow: View {
     let track: Track
     var subtitle: String?
-    var playlistID: UUID?
+    var removeFromPlaylist: (() -> Void)?
     let play: () -> Void
 
     @Environment(LibraryStore.self) private var library
@@ -119,16 +119,12 @@ struct SongRow: View {
                 PinAction(target: .song(track.id))
                 Button("Track Info", systemImage: "info.circle") { showingInformation = true }
                 Divider()
-                if let playlistID {
-                    Button(role: .destructive) {
-                        library.removeTrack(track.id, from: playlistID)
-                    } label: {
-                        Label("Remove from Playlist", systemImage: "minus.circle")
-                    }
-                } else {
-                    Button(role: .destructive) {
-                        confirmingRemoval = true
-                    } label: {
+                Button(role: .destructive) {
+                    confirmingRemoval = true
+                } label: {
+                    if removeFromPlaylist != nil {
+                        Label("Remove Playlist Entry…", systemImage: "minus.circle")
+                    } else {
                         Label("Remove from Library…", systemImage: "trash")
                     }
                 }
@@ -138,7 +134,7 @@ struct SongRow: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Actions for \(track.title)")
+            .accessibilityLabel("Actions for \(track.title), \(subtitle ?? track.artist)")
         }
         .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 12))
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -180,9 +176,16 @@ struct SongRow: View {
             "Remove “\(track.title)”?", isPresented: $confirmingRemoval,
             titleVisibility: .visible
         ) {
-            Button("Remove from Library", role: .destructive) { library.removeTrack(track.id) }
+            if let removeFromPlaylist {
+                Button("Remove Entry", role: .destructive, action: removeFromPlaylist)
+            } else {
+                Button("Remove from Library", role: .destructive) { library.removeTrack(track.id) }
+            }
         } message: {
-            Text("This removes the app’s copy and its playlist entries. Your original file is not changed.")
+            Text(
+                removeFromPlaylist != nil
+                    ? "Only this occurrence is removed. The song stays in your library."
+                    : "This removes the app’s copy and its playlist entries. Your original file is not changed.")
         }
     }
 
@@ -260,6 +263,7 @@ struct SkippedSongsView: View {
             }
         }
         .navigationTitle("Skipped Songs")
+        .modifier(QueueUndoToolbar())
     }
 }
 

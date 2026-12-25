@@ -26,7 +26,9 @@ struct MusicPlayerApp: App {
                 }
                 .onChange(of: library.tracks) { _, tracks in playback.reconcile(with: tracks) }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase != .active {
+                    if phase == .active {
+                        playback.stopForExpiredSleepTimer()
+                    } else {
                         playback.checkpointListening()
                         playback.saveState()
                     }

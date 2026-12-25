@@ -342,6 +342,7 @@ struct SongCollection: View {
             }
         }
         .navigationTitle(kind.title)
+        .modifier(QueueUndoToolbar())
         .navigationDestination(isPresented: $selectingSongs) { SelectSongsForPlaylist(tracks: tracks) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

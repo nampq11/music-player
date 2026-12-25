@@ -57,9 +57,18 @@ final class LibraryStore {
         return url
     }
 
+    func recoverQueue(_ bookmark: PlaybackBookmark, excluding unavailable: Set<UUID>) async throws
+        -> (queue: PlaybackQueue, position: Double, missingOccurrences: Int, validatedTracks: [Track])
+    {
+        guard let storage else { throw CatalogError.invalidIndex }
+        let snapshot = tracks
+        let result = try await bookmark.recoverQueue(using: snapshot, in: storage, excluding: unavailable)
+        return (result.queue, result.position, result.missingOccurrences, snapshot)
+    }
+
     func songs(in playlists: [Playlist]) -> [Track] {
         let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
-        return playlists.flatMap { playlist in playlist.trackIDs.compactMap { byID[$0] } }
+        return playlists.flatMap { playlist in playlist.entries.compactMap { byID[$0.trackID] } }
     }
 
     func artworkURL(for track: Track) -> URL? {
@@ -236,20 +245,45 @@ final class LibraryStore {
     func createPlaylist(named name: String, in folderID: UUID? = nil) {
         edit { try $0.createPlaylist(named: name, in: folderID) }
     }
-    func createPlaylist(named name: String, adding trackIDs: [UUID]) throws {
-        try commit { try $0.createPlaylist(named: name, adding: trackIDs) }
-    }
     func renamePlaylist(_ id: UUID, to name: String) { edit { try $0.renamePlaylist(id, to: name) } }
     func deletePlaylist(_ id: UUID) { edit { try $0.deletePlaylist(id) } }
-    func addTrack(_ trackID: UUID, to playlistID: UUID) { edit { try $0.addTrack(trackID, to: playlistID) } }
-    func addTracks(_ trackIDs: [UUID], to playlistID: UUID) throws {
-        try commit { try $0.addTracks(trackIDs, to: playlistID) }
+
+    private(set) var playlistUndo: PlaylistMembershipUndo?
+
+    /// A batch publishes both the catalog and its reversible membership change only after one durable save.
+    func changeMembership(_ change: (inout LibraryCatalog) throws -> Void) throws {
+        let before = catalog.playlists
+        try commit(change)
+        if let undo = PlaylistMembershipUndo(before: before, after: catalog.playlists) { playlistUndo = undo }
     }
-    func removeTrack(_ trackID: UUID, from playlistID: UUID) { edit { try $0.removeTrack(trackID, from: playlistID) } }
-    func moveTracks(in id: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int, expected: [UUID]) {
-        guard catalog.playlists.first(where: { $0.id == id })?.trackIDs == expected else { return }
-        edit { try $0.moveTracks(in: id, fromOffsets: offsets, toOffset: destination) }
+
+    func undoMembership() {
+        guard let undo = playlistUndo else { return }
+        do {
+            try commit { try undo.apply(to: &$0) }
+            playlistUndo = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
+
+    func moveTracks(in id: UUID, fromOffsets offsets: IndexSet, toOffset destination: Int, expected: [PlaylistEntry]) {
+        do {
+            try changeMembership { catalog in
+                guard catalog.playlists.first(where: { $0.id == id })?.entries == expected else {
+                    throw PlaylistEditError.changed
+                }
+                try catalog.moveTracks(in: id, fromOffsets: offsets, toOffset: destination)
+            }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func removeEntries(_ selected: Set<UUID>, from playlist: UUID) {
+        do {
+            try changeMembership { try $0.removeEntries(selected, from: playlist) }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
     var listeningTotals: [UUID: ListeningTotal] { catalog.listeningTotals }
     func listeningReport(_ period: ListeningPeriod, at date: Date, previous: Bool) -> ListeningReport {
         catalog.listeningReport(period: period, at: date, previous: previous)
@@ -326,6 +360,7 @@ final class LibraryStore {
     func restore(_ preview: LibraryBackup.Preview) throws {
         guard let storage else { throw CatalogError.invalidIndex }
         catalog = try preview.restore(replacing: catalog, in: storage)
+        playlistUndo = nil
     }
 
     private func edit(_ change: (inout LibraryCatalog) throws -> Void) {

@@ -9,6 +9,11 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Track Info distinguishes source encoding, resolution and estimated bitrate from the active route, negotiated session rate/channels and app ReplayGain attenuation. ([#34](https://github.com/nampq11/music-player/issues/34))
+- Sleep Timer adds a custom duration and End of Current Track, with remaining time and cancellation from Now Playing or Settings. ([#39](https://github.com/nampq11/music-player/issues/39))
+- Undo the last supported queue edit to restore its order, selected occurrence and position while paused; unavailable files are skipped and oversized edits require confirmation. ([#50](https://github.com/nampq11/music-player/issues/50))
+- Edit, copy, move, duplicate and merge playlist entries with explicit duplicate policies and reversible membership changes. Repeated occurrences have distinct identities; catalog v2 and metadata backup v3 retain them. Existing supported catalogs and backups remain readable; older app builds cannot read the new formats. ([#51](https://github.com/nampq11/music-player/issues/51))
+
 - Pin local songs, albums, artists, playlists and smart collections in an expandable, ordered Library strip; reorder or unpin without changing favorites, membership or playback. ([#26](https://github.com/nampq11/music-player/issues/26))
 - Search the whole library or a collection with accent-insensitive and bounded typo matching, typed local metadata filters, deterministic sorting and explicit playback scopes. Extract supported genre and release-year tags and retain unknown values without inference. ([#27](https://github.com/nampq11/music-player/issues/27))
 - Optional Fresh Shuffle reduces recent-song probability in early queue positions while preserving every eligible occurrence and the complete saved cycle. ([#28](https://github.com/nampq11/music-player/issues/28))

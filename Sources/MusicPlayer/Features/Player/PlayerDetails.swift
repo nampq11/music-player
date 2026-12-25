@@ -67,6 +67,7 @@ struct PlaybackQueueView: View {
             }
         }
         .navigationTitle("Queue")
+        .modifier(QueueUndoToolbar())
         .toolbar {
             if playback.queue.currentEntryID != nil {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -214,36 +215,71 @@ private struct QueueRow: View {
     }
 }
 
-struct SleepTimerMenu: View {
-    var title: LocalizedStringKey = "Sleep Timer"
-    @Environment(PlaybackService.self) private var playback
+struct SleepTimerStatus: View {
+    let timer: SleepTimer
 
     var body: some View {
-        Menu {
-            if let deadline = playback.sleepDeadline {
-                Text("Stops at \(deadline.formatted(date: .omitted, time: .shortened))")
-                Button("Turn Off", role: .destructive) { playback.setSleepTimer(minutes: nil) }
-                Divider()
+        switch timer {
+        case .off: Text("Off")
+        case .endOfTrack: Text("End of Current Track")
+        case .countdown(let deadline):
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let remaining = max(Duration.zero, ContinuousClock.now.duration(to: deadline)).components
+                let seconds = Double(remaining.seconds) + (remaining.attoseconds > 0 ? 1 : 0)
+                Text("\(timeString(seconds)) remaining").monospacedDigit()
             }
-            ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
-                Button("\(minutes) minutes") { playback.setSleepTimer(minutes: minutes) }
-            }
-        } label: {
-            Group {
-                if let deadline = playback.sleepDeadline {
-                    Label("Until \(deadline.formatted(date: .omitted, time: .shortened))", systemImage: "moon.fill")
-                } else {
-                    Label(title, systemImage: "moon")
+        }
+    }
+}
+
+struct SleepTimerView: View {
+    @Environment(PlaybackService.self) private var playback
+    @State private var customMinutes = ""
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Timer") { SleepTimerStatus(timer: playback.sleepTimer) }
+                if playback.sleepTimer != .off {
+                    Button("Turn Off Timer") { playback.setSleepTimer(.off) }
                 }
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            Section("Stop After") {
+                ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
+                    Button("\(minutes) minutes") { startCountdown(minutes) }
+                }
+                TextField("Custom minutes (1–1440)", text: $customMinutes)
+                    .keyboardType(.numberPad)
+                Button("Start Custom Timer") {
+                    if let minutes = enteredMinutes { startCountdown(minutes) }
+                }
+                .disabled(enteredMinutes == nil)
+            }
+            Section {
+                Button("End of Current Track") {
+                    if let entryID = playback.sleepTimerTargetID {
+                        playback.setSleepTimer(.endOfTrack(entryID: entryID))
+                    }
+                }
+                .disabled(playback.sleepTimerTargetID == nil)
+            } footer: {
+                Text(
+                    "Stops before the next song, even with Repeat or Autoplay. Choosing another song cancels this option."
+                )
+            }
         }
-        .accessibilityLabel("Sleep timer")
-        .accessibilityValue(
-            playback.sleepDeadline.map {
-                "Stops at \($0.formatted(date: .omitted, time: .shortened))"
-            } ?? "Off")
+        .navigationTitle("Sleep Timer")
+    }
+
+    private var enteredMinutes: Int? {
+        guard let value = Int(customMinutes.trimmingCharacters(in: .whitespacesAndNewlines)),
+            SleepTimer.minuteRange.contains(value)
+        else { return nil }
+        return value
+    }
+
+    private func startCountdown(_ minutes: Int) {
+        if let timer = SleepTimer(minutes: minutes) { playback.setSleepTimer(timer) }
     }
 }
 
@@ -271,34 +307,45 @@ struct AudioInformationView: View {
                             .padding(.vertical, 8)
                             .listRowSeparator(.hidden)
                     }
-                    Section("File") {
+                    Section("Source File") {
                         LabeledContent("Album", value: song.album)
-                        LabeledContent("Format", value: song.format)
-                        LabeledContent("Codec", value: song.codec ?? "Not reported")
-                        LabeledContent("Sample rate", value: rateText(song.sampleRate))
-                        if let channels = song.channels {
-                            LabeledContent("Channels", value: String(channels))
-                        }
-                        if let bits = song.bitDepth {
-                            LabeledContent("Bit depth", value: "\(bits) bits")
-                        }
+                        LabeledContent("Container", value: AudioPropertyText.reportedName(song.format))
+                        LabeledContent("Codec", value: AudioPropertyText.reportedName(song.codec))
+                        LabeledContent("Encoding", value: song.sourceEncoding?.rawValue ?? "Unknown")
+                        LabeledContent("Sample rate", value: AudioPropertyText.sampleRate(song.sampleRate))
+                        LabeledContent("Channels", value: song.channels.map(String.init) ?? "Unknown")
+                        LabeledContent("Bit depth", value: song.bitDepth.map { "\($0) bits" } ?? "Unknown")
+                        LabeledContent("Estimated bitrate", value: AudioPropertyText.bitrate(song.estimatedBitrate))
                         LabeledContent("Duration", value: timeString(song.duration))
                         LabeledContent(
                             "File size",
-                            value: ByteCountFormatter.string(
-                                fromByteCount: song.byteCount, countStyle: .file
-                            ))
+                            value: ByteCountFormatter.string(fromByteCount: song.byteCount, countStyle: .file))
                         LabeledContent(
                             "Storage", value: library.fileURL(for: song) == nil ? "Unavailable" : "On device")
                     }
-                    Section {
-                        LabeledContent("Session sample rate", value: sessionRate(for: song))
-                    } header: {
-                        Text("Audio Output")
-                    } footer: {
-                        Text(
-                            "iOS negotiates this rate with the active route. It is shown for the selected song while the audio session is active. A matching source and session rate does not establish bit-perfect output."
-                        )
+                    if let current = playback.currentTrack, current.id == song.id {
+                        outputSection
+                        Section {
+                            LabeledContent(
+                                "Mode",
+                                value: playback.playbackMode == .direct ? "Direct Playback" : "Enhanced Playback")
+                            LabeledContent(
+                                "ReplayGain",
+                                value: AudioPropertyText.replayGain(
+                                    mode: playback.playbackMode, selection: playback.replayGainMode,
+                                    tags: current.replayGain))
+                        } header: {
+                            Text("Player Processing")
+                        } footer: {
+                            Text(
+                                "These are settings for this song, not measured output levels. Fermata applies no EQ or crossfade."
+                            )
+                        }
+                    } else {
+                        Section("Playback") {
+                            Text("This is not the current song. Its output route and player processing are not shown.")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .listStyle(.plain)
@@ -331,15 +378,22 @@ struct AudioInformationView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func sessionRate(for song: Track) -> String {
-        guard playback.currentTrack?.id == song.id else { return "Not current" }
-        guard let rate = playback.outputSampleRate else { return "Inactive or unavailable" }
-        return rateText(rate)
-    }
-
-    private func rateText(_ rate: Double?) -> String {
-        guard let rate, rate.isFinite, rate > 0 else { return "Not reported" }
-        return "\(rate.formatted(.number.precision(.fractionLength(0...2)))) Hz"
+    private var outputSection: some View {
+        Section {
+            if let output = playback.activeOutput {
+                LabeledContent("Route", value: output.route)
+                LabeledContent("Session sample rate", value: AudioPropertyText.sampleRate(output.sampleRate))
+                LabeledContent("Output channels", value: output.channels > 0 ? String(output.channels) : "Unknown")
+            } else {
+                Text("No active playback session. Play this song to see its output route.").foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Audio Output")
+        } footer: {
+            Text(
+                "iOS reports session settings, not the Bluetooth codec or the DAC’s final bit depth. A lossless file or matching sample rates do not establish bit-perfect output."
+            )
+        }
     }
 }
 
@@ -358,7 +412,11 @@ struct SettingsView: View {
                     Text("Standard").tag(ShuffleMode.standard)
                     Text("Fresh").tag(ShuffleMode.fresh)
                 }
-                SleepTimerMenu()
+                NavigationLink {
+                    SleepTimerView()
+                } label: {
+                    LabeledContent("Sleep Timer") { SleepTimerStatus(timer: playback.sleepTimer) }
+                }
                 Toggle(isOn: Binding(get: { playback.autoplayEnabled }, set: playback.setAutoplay)) {
                     Text("Local Autoplay")
                     Text("When the queue finishes, suggest another song from this library.")
