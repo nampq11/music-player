@@ -193,7 +193,7 @@ struct SongRow: View {
     }
 
     private var playNext: some View {
-        Button(scope.map { "Play Next · \($0)" } ?? "Play Next", systemImage: "text.insert") {
+        Button("Play Next", systemImage: "text.insert") {
             playback.enqueue([track], at: .next)
             announce("Queued next")
         }
@@ -268,7 +268,7 @@ struct QueueActions: View {
     @Environment(PlaybackService.self) private var playback
 
     var body: some View {
-        Button("Play Next", systemImage: "text.insert") {
+        Button(scope.map { "Play Next · \($0)" } ?? "Play Next", systemImage: "text.insert") {
             playback.enqueue(tracks(), at: .next)
         }
         Button(scope.map { "Play Last · \($0)" } ?? "Play Last", systemImage: "text.append") {

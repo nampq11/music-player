@@ -265,3 +265,13 @@ private let january = Date(timeIntervalSince1970: 1_735_689_600)  // Wednesday, 
     #expect(restored.listeningTotals[song.id]?.listenedSeconds == 2)
     #expect(restored.listeningTotals[song.id]?.lastPlayed == january.addingTimeInterval(25))
 }
+
+@Test func privacyToggleBeforeActualPlaybackDoesNotDiscardTheNextPublicStart() {
+    var meter = ListeningMeter()
+    meter.excludeCurrentPlay()
+    let accepted = meter.begin { _ in true }
+    #expect(accepted)
+    meter.excludeCurrentPlay()
+    let resumed = meter.begin { _ in true }
+    #expect(!resumed)
+}

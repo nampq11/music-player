@@ -46,12 +46,12 @@ struct SmartPlaylistDetail: View {
 
     private struct Request: Equatable, Sendable {
         let recipe: Recipe
-        let catalog: LibraryCatalog
+        let listening: ListeningLibrary
 
         func evaluate() throws -> [Track] {
             switch recipe {
-            case .builtIn(let kind): try catalog.listeningLibrary.songs(for: kind)
-            case .saved(let playlist): try catalog.listeningLibrary.songs(for: playlist)
+            case .builtIn(let kind): try listening.songs(for: kind)
+            case .saved(let playlist): try listening.songs(for: playlist)
             }
         }
     }
@@ -83,7 +83,12 @@ struct SmartPlaylistDetail: View {
     }
 
     private func detail(title: String, explanation: String, recipe: Recipe) -> some View {
-        let request = Request(recipe: recipe, catalog: library.collectionSnapshot)
+        let snapshot = library.collectionSnapshot.listeningLibrary
+        // Rules depend on starts and dates, not periodic changes to measured listening time.
+        let listening = ListeningLibrary(
+            tracks: snapshot.tracks, favoriteIDs: snapshot.favoriteIDs,
+            totals: snapshot.totals.mapValues { ListeningTotal(plays: $0.plays, lastPlayed: $0.lastPlayed) })
+        let request = Request(recipe: recipe, listening: listening)
         let songs = result.flatMap { $0.request == request ? $0.songs : nil }
         return List {
             Text(explanation).font(.subheadline).foregroundStyle(.secondary)

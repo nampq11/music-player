@@ -7,7 +7,6 @@ struct SelectSongsForPlaylist: View {
     let tracks: [Track]
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Set<UUID> = []
-    @State private var query = ""
     @State private var request: SelectionRequest?
     @State private var finished = false
 
@@ -17,35 +16,36 @@ struct SelectSongsForPlaylist: View {
     }
 
     var body: some View {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayed = term.isEmpty ? tracks : tracks.filter { $0.matches(term) }
-        List(displayed) { track in
-            let included = selected.contains(track.id)
-            Button {
-                if selected.remove(track.id) == nil { selected.insert(track.id) }
-            } label: {
-                HStack {
-                    Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(included ? Color.accentColor : Color.secondary)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: track.title)
-                        Text(verbatim: track.artist).font(.subheadline).foregroundStyle(.secondary)
+        ScopedTrackSearch(tracks: tracks, membership: true) { _, scopes in
+            List(scopes.results) { track in
+                let included = selected.contains(track.id)
+                Button {
+                    if selected.remove(track.id) == nil { selected.insert(track.id) }
+                } label: {
+                    HStack {
+                        Image(systemName: included ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(included ? Color.accentColor : Color.secondary)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: track.title)
+                            Text(verbatim: track.artist).font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(included ? .isSelected : [])
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(included ? .isSelected : [])
-        }
-        .overlay {
-            if displayed.isEmpty { ContentUnavailableView.search(text: term) }
+            .overlay {
+                if scopes.results.isEmpty {
+                    ContentUnavailableView("No matching songs", systemImage: "music.note.list")
+                }
+            }
         }
         .onChange(of: tracks) { _, current in
             selected.formIntersection(current.lazy.map(\.id))
         }
-        .searchable(text: $query, prompt: "Filter songs")
         .navigationTitle("Select Songs")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

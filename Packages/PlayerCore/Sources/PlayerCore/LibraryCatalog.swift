@@ -61,7 +61,8 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders, hiddenTrackIDs, listeningArchive, activeListeningEventID, smartPlaylists
+        case version, tracks, playlists, favoriteIDs, history, songOrder, pins, folders, hiddenTrackIDs,
+            listeningArchive, activeListeningEventID, smartPlaylists
     }
 
     public init(from decoder: Decoder) throws {
@@ -271,7 +272,9 @@ public struct LibraryCatalog: Codable, Equatable, Sendable {
         pins.removeAll { $0.target == .smart(.saved(id)) }
     }
 
-    public mutating func createPlaylist(named name: String, in folderID: UUID? = nil, adding trackIDs: [UUID] = []) throws {
+    public mutating func createPlaylist(named name: String, in folderID: UUID? = nil, adding trackIDs: [UUID] = [])
+        throws
+    {
         try requireFolder(folderID)
         let name = try acceptedName(name, excluding: nil)
         let members = try additions(trackIDs, excluding: [])

@@ -29,6 +29,7 @@ public struct ListeningMeter: Sendable {
     }
 
     public mutating func excludeCurrentPlay() {
+        guard case .recording = participation else { return }
         self = Self()
         participation = .excluded
     }

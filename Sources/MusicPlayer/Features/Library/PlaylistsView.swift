@@ -251,8 +251,10 @@ struct PlaylistDetail: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if editableOrder && songs.count > 1 { EditButton() }
-                        PlaylistActions(playlist: playlist, queueTracks: scopes.results,
-                                        queueScope: query.isFiltered ? "Results" : nil) { dismiss() }
+                        PlaylistActions(
+                            playlist: playlist, queueTracks: scopes.results,
+                            queueScope: query.isFiltered ? "Results" : nil
+                        ) { dismiss() }
                     }
                 }
             }

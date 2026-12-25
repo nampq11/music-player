@@ -776,3 +776,26 @@ func enqueueIntoAnEmptyQueueSelectsOnlyTheFirstOccurrence(_ placement: QueuePlac
         using: manual + suggestions + [deliberate])
     #expect(restored.queue.entries == queue.entries && restored.position == 5)
 }
+
+@Test func clearQueueSuspensionPersistsUntilExplicitResumeOrNewCollection() throws {
+    let first = track("First")
+    let next = track("Next")
+    var queue = PlaybackQueue()
+    queue.startCollection([first], shuffled: false)
+    let confirmed = queue
+    let step0 = queue.clearKeepingCurrent(ifMatching: confirmed)
+    #expect(step0)
+    let data = try JSONEncoder().encode(PlaybackBookmark(queue: queue, position: 2))
+    queue = try JSONDecoder().decode(PlaybackBookmark.self, from: data).restore(using: [first, next]).queue
+    #expect(queue.autoplaySuspended)
+    let step1 = !queue.continueWithAutoplay(next)
+    #expect(step1)
+    queue.resumeAutoplay()
+    let step2 = queue.continueWithAutoplay(next)
+    #expect(step2)
+    let another = queue
+    let step3 = queue.clearKeepingCurrent(ifMatching: another)
+    #expect(step3)
+    queue.startCollection([first], shuffled: false)
+    #expect(!queue.autoplaySuspended)
+}

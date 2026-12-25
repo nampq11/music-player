@@ -294,8 +294,9 @@ struct SongCollection: View {
                     .toolbar {
                         if let target = pinTarget(for: tracks) {
                             ToolbarItem(placement: .topBarTrailing) {
-                                collectionActions(target: target, tracks: tracks, scoped: scopes.results,
-                                                  filtered: query.isFiltered)
+                                collectionActions(
+                                    target: target, tracks: tracks, scoped: scopes.results,
+                                    filtered: query.isFiltered)
                             }
                         }
                     }
@@ -314,7 +315,9 @@ struct SongCollection: View {
         }
     }
 
-    private func collectionActions(target: LibraryPinTarget, tracks: [Track], scoped: [Track], filtered: Bool) -> some View {
+    private func collectionActions(target: LibraryPinTarget, tracks: [Track], scoped: [Track], filtered: Bool)
+        -> some View
+    {
         Menu {
             if case .album = kind, !scoped.isEmpty {
                 QueueActions(scope: filtered ? "Results" : nil) { scoped }
