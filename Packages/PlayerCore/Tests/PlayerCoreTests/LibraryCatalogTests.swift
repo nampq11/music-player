@@ -576,7 +576,7 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
         ["favorites": [id, id]], ["favorites": [UUID().uuidString]],
         ["playlists": [list.merging(["name": " "]) { _, v in v }]],
         ["songs": [item.merging(["fileName": "../unused.wav"]) { _, v in v }]],
-        ["songs": [item, item.merging(["id": UUID().uuidString]) { _, v in v }]],
+        ["songs": [item, item.merging(["id": UUID().uuidString, "byteCount": 8]) { _, v in v }]],
         ["songs": [item.merging(["sha256": "invalid"]) { _, v in v }]],
         ["songs": [item.merging(["byteCount": -1]) { _, v in v }]],
         ["playlists": [list.merging(["trackIDs": [id, id]]) { _, v in v }]],
@@ -671,4 +671,79 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     #expect(catalog.tracks.contains { matches.contains($0.id) })
     try catalog.remove(second.id)
     #expect(!catalog.tracks.contains { matches.contains($0.id) })
+}
+
+@Test func backupPreservesLegacyDuplicateIdentitiesWithoutGuessingAfterReimport() throws {
+    // The original array-only catalog allowed distinct song IDs for identical bytes.
+    let first = fixture("Legacy first")
+    let second = fixture("Legacy second")
+    var source = try JSONDecoder().decode(LibraryCatalog.self, from: JSONEncoder().encode([first, second]))
+    try source.createPlaylist(named: "Preserve both")
+    let playlistID = try #require(source.playlists.first?.id)
+    try source.addTrack(second.id, to: playlistID)
+    try source.addTrack(first.id, to: playlistID)
+    try source.toggleFavorite(second.id)
+    let digest = String(repeating: "a", count: 64)
+    let fingerprint: (Track) throws -> LibraryBackup.Fingerprint? = { ($0.contentHash ?? digest, $0.byteCount) }
+    let original = try LibraryBackup(catalog: source, songOrder: .artist, fingerprint: fingerprint)
+    let exported = try original.encoded { _ in backupChecksum }
+    let backup = try LibraryBackup(reading: exported) { _ in backupChecksum }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let storage = try LibraryStorage(at: directory)
+    let preserved = try backup.preview(in: source, fingerprint: fingerprint).restore(replacing: source, in: storage)
+    #expect(preserved.playlists.first?.trackIDs == [second.id, first.id])
+    #expect(preserved.favoriteIDs == [second.id])
+    #expect(try storage.load() == preserved)
+
+    // A sole exact reimport cannot safely stand in for both old occurrences.
+    let reimport = fixture("Reimport", hash: digest)
+    var fresh = LibraryCatalog()
+    try fresh.insert(reimport)
+    try storage.save(fresh)
+    let before = try Data(contentsOf: storage.index)
+    #expect(throws: BackupError.conflictingIdentity) {
+        try backup.preview(in: fresh, fingerprint: fingerprint)
+    }
+    #expect(try Data(contentsOf: storage.index) == before)
+
+    // One stable-ID match and one distinct candidate are sufficient to establish the other mapping.
+    var partlyPreserved = LibraryCatalog()
+    try partlyPreserved.insert(first)
+    try partlyPreserved.insert(reimport)
+    let restored = try backup.preview(in: partlyPreserved, fingerprint: fingerprint).restore(
+        replacing: partlyPreserved, in: storage)
+    #expect(restored.playlists.first?.trackIDs == [reimport.id, first.id])
+    #expect(restored.favoriteIDs == [reimport.id])
+
+    // An unmatched stable ID stays missing, never silently aliases the other legacy track.
+    let missing = try backup.preview(in: source) { song in
+        song.id == second.id ? nil : (digest, song.byteCount)
+    }
+    #expect(missing.missing.map(\.id) == [second.id])
+}
+
+@Test func backupRejectsOversizedLocalMembershipAndTextBeforeSerialization() throws {
+    var catalog = LibraryCatalog()
+    let songs = (0..<1_000).map { fixture("Fixture \($0)", hash: String(format: "%064x", $0)) }
+    for song in songs { try catalog.insert(song) }
+    let members = songs.map(\.id)
+    let playlists = (0..<225).map { index in
+        Playlist(id: UUID(), name: "List \(index)", trackIDs: members)
+    }
+    catalog.restoreOrganization(playlists: playlists, favorites: [], order: .title)
+    // 225,000 quoted UUID memberships alone require more than 8 MiB. The arrays share storage in this fixture.
+    #expect(throws: BackupError.tooLarge) {
+        try LibraryBackup(catalog: catalog, songOrder: .title, fingerprint: recordedDigest)
+    }
+
+    var longLabels = LibraryCatalog()
+    let title = String(repeating: "界", count: 5_460)  // 16,380 UTF-8 bytes, within the per-label limit.
+    for index in 0..<520 {
+        try longLabels.insert(fixture(title, hash: String(format: "%064x", index)))
+    }
+    // All individual labels fit; their aggregate cannot fit in the manifest even before escaping.
+    #expect(throws: BackupError.tooLarge) {
+        try LibraryBackup(catalog: longLabels, songOrder: .title, fingerprint: recordedDigest)
+    }
 }

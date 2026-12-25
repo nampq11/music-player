@@ -10,7 +10,8 @@ public enum BackupError: LocalizedError, Equatable {
         case .checksum: "The backup checksum does not match. Choose an intact backup."
         case .tooLarge: "This backup exceeds the supported size. Nothing was changed."
         case .unreadableOriginal: "An older song has no saved fingerprint and its local file cannot be read."
-        case .conflictingIdentity: "The library has conflicting song identities. No matches were guessed."
+        case .conflictingIdentity:
+            "Some songs have conflicting identities or identical audio bytes. Restore with their original library IDs, or resolve duplicate or mismatched originals and export a new backup. Nothing was changed."
         case .missingOriginals: "Import the missing original files, then choose this backup again."
         case .stale: "The library changed after the preview. Choose the backup again before restoring."
         }
@@ -78,10 +79,10 @@ public struct LibraryBackup: Sendable {
     }
 
     private init(_ manifest: Manifest) throws {
+        try Self.checkMinimumBudget(manifest)
         let ids = Set(manifest.songs.map(\.id))
         guard
             ids.count == manifest.songs.count,
-            Set(manifest.songs.map(\.sha256)).count == ids.count,
             manifest.songs.allSatisfy({ song in
                 song.byteCount > 0 && song.sha256.isSHA256Hex
                     && [song.title, song.artist, song.album].allSatisfy { $0.utf8.count <= 16 * 1024 }
@@ -94,7 +95,40 @@ public struct LibraryBackup: Sendable {
                     && Set(list.trackIDs).count == list.trackIDs.count && Set(list.trackIDs).isSubset(of: ids)
             })
         else { throw BackupError.invalid }
+        // Distinct legacy IDs can refer to identical audio. Their digest must still describe one byte count.
+        var sizeByDigest: [String: Int64] = [:]
+        for song in manifest.songs {
+            if let existing = sizeByDigest[song.sha256], existing != song.byteCount { throw BackupError.invalid }
+            sizeByDigest[song.sha256] = song.byteCount
+        }
         self.manifest = manifest
+    }
+
+    /// Reject definitely oversized local manifests before JSONEncoder allocates their serialized form.
+    /// This is a lower bound only: field names, commas and additional escaping can increase the exact size.
+    private static func checkMinimumBudget(_ manifest: Manifest) throws {
+        var remaining = maxManifestBytes
+        func charge(_ count: Int, each bytes: Int = 1) throws {
+            guard count <= remaining / bytes else { throw BackupError.tooLarge }
+            remaining -= count * bytes
+        }
+        // A quoted UUID needs 38 bytes, a quoted hexadecimal digest 66. The other nonoptional
+        // song fields need at least six text quote bytes, one digit and two enclosing braces.
+        try charge(manifest.songs.count, each: 38 + 66 + 6 + 1 + 2)
+        try charge(manifest.favorites.count, each: 38)
+        // Quoted playlist ID and name, array brackets and enclosing braces.
+        try charge(manifest.playlists.count, each: 38 + 2 + 2 + 2)
+        for song in manifest.songs {
+            try Task.checkCancellation()
+            try charge(song.title.utf8.count)
+            try charge(song.artist.utf8.count)
+            try charge(song.album.utf8.count)
+        }
+        for playlist in manifest.playlists {
+            try Task.checkCancellation()
+            try charge(playlist.name.utf8.count)
+            try charge(playlist.trackIDs.count, each: 38)
+        }
     }
 
     /// The app supplies CryptoKit SHA-256. Check the original bytes, not a re-serialization of JSON.
@@ -119,6 +153,8 @@ public struct LibraryBackup: Sendable {
             try self.init(JSONDecoder().decode(Manifest.self, from: sealed.manifest))
         } catch let error as BackupError {
             throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw BackupError.invalid
         }
@@ -159,25 +195,31 @@ public struct LibraryBackup: Sendable {
             byDigest[actual.sha256, default: []].append(track.id)
         }
         var mapping: [UUID: UUID] = [:]
-        var missing: [Song] = []
-        for song in manifest.songs {
-            let localID: UUID?
-            if localIDs.contains(song.id) {
-                if let actual = verified[song.id], actual != (song.sha256, song.byteCount) {
-                    throw BackupError.conflictingIdentity
-                }
-                localID = verified[song.id] == nil ? nil : song.id
-            } else {
-                let candidates = byDigest[song.sha256] ?? []
-                guard candidates.count <= 1 else { throw BackupError.conflictingIdentity }
-                localID = candidates.first
-            }
-            if let localID, verified[localID]?.byteCount == song.byteCount {
+        var claimed = Set<UUID>()
+        // Reserve every verified same-ID match before considering content-only matches. A later backup
+        // record with that digest must not accidentally claim the same local occurrence.
+        for song in manifest.songs where localIDs.contains(song.id) {
+            try Task.checkCancellation()
+            guard let actual = verified[song.id] else { continue }
+            guard actual == (song.sha256, song.byteCount) else { throw BackupError.conflictingIdentity }
+            mapping[song.id] = song.id
+            claimed.insert(song.id)
+        }
+        let reimports = Dictionary(grouping: manifest.songs.filter { !localIDs.contains($0.id) }, by: \.sha256)
+        for (digest, songs) in reimports {
+            try Task.checkCancellation()
+            let candidates = (byDigest[digest] ?? []).filter { !claimed.contains($0) }
+            guard !candidates.isEmpty else { continue }
+            // Duplicate legacy originals can only be restored through an unambiguous one-to-one match.
+            // On a fresh installation duplicate detection may make it impossible to recreate old duplicates.
+            guard songs.count == 1, candidates.count == 1, let song = songs.first, let localID = candidates.first
+            else { throw BackupError.conflictingIdentity }
+            if verified[localID]?.byteCount == song.byteCount {
                 mapping[song.id] = localID
-            } else {
-                missing.append(song)
+                claimed.insert(localID)
             }
         }
+        let missing = manifest.songs.filter { mapping[$0.id] == nil }
         var restored: LibraryCatalog?
         if missing.isEmpty {
             let playlists = try manifest.playlists.map { list in
