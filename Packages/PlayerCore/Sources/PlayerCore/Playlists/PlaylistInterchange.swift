@@ -90,7 +90,7 @@ public struct PlaylistInterchange: Sendable {
         var hint: String?
         let content = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
         var lineCount = 0
-        for raw in content.split(whereSeparator: \.isNewline) {
+        for raw in content.split(maxSplits: Self.maxEntries * 4, whereSeparator: \.isNewline) {
             try Task.checkCancellation()
             lineCount += 1
             guard lineCount <= Self.maxEntries * 4, raw.utf8.count <= Self.maxLineBytes else {
@@ -103,7 +103,8 @@ public struct PlaylistInterchange: Sendable {
                 // HLS is a stream description, not a local music playlist.
                 guard !line.uppercased().hasPrefix("#EXT-X-") else { throw PlaylistInterchangeError.invalid }
                 if line.uppercased().hasPrefix("#EXTINF:"), let comma = line.firstIndex(of: ",") {
-                    hint = Self.displayLabel(String(line[line.index(after: comma)...]))
+                    let label = Self.displayLabel(String(line[line.index(after: comma)...]))
+                    hint = label.isEmpty ? nil : label
                 }
                 continue
             }
@@ -162,7 +163,8 @@ public struct PlaylistInterchange: Sendable {
     public static func encodeManifest(
         playlist: Playlist, tracks: [Track], fingerprints: [UUID: Fingerprint]
     ) throws -> Data {
-        guard !playlist.entries.isEmpty, playlist.entries.count <= maxEntries else {
+        guard !playlist.entries.isEmpty, playlist.entries.count <= maxEntries, playlist.name.utf8.count <= maxLineBytes
+        else {
             throw PlaylistInterchangeError.tooLarge
         }
         let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
@@ -188,7 +190,6 @@ public struct PlaylistInterchange: Sendable {
         tracks: [Track], fingerprints: [UUID: Fingerprint], folderFingerprints: [Data: Fingerprint]? = nil
     ) -> [Match] {
         let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
-        let byFile = Dictionary(grouping: tracks, by: \.fileName)
         let byFingerprint = Dictionary(
             grouping: tracks.compactMap { track in
                 fingerprints[track.id].map { (track.id, $0) }
@@ -214,22 +215,23 @@ public struct PlaylistInterchange: Sendable {
                 return folderFingerprints[Data(path.utf8)].map(matching) ?? .missing
             }
             // A bare owned filename can identify an existing record; arbitrary source paths and tag text cannot.
-            guard !path.contains("/") else { return .missing }
-            let candidates = byFile[path] ?? []
-            switch candidates.count {
-            case 0: return .missing
-            case 1: return .matched(candidates[0].id)
-            default: return .ambiguous
-            }
+            guard !path.contains("/"), let dot = path.lastIndex(of: "."),
+                let id = UUID(uuidString: String(path[..<dot])), let track = byID[id], track.hasOwnedFileName,
+                track.fileName.utf8.elementsEqual(path.utf8)
+            else { return .missing }
+            return .matched(id)
         }
     }
 
     public static func encodeM3U(paths: [String]) throws -> Data {
         guard !paths.isEmpty, paths.count <= maxEntries else { throw PlaylistInterchangeError.tooLarge }
-        guard paths.allSatisfy({ safeRelativePath($0) == $0 }) else { throw PlaylistInterchangeError.invalid }
-        let bytes = Data(("#EXTM3U\n" + paths.joined(separator: "\n") + "\n").utf8)
-        guard bytes.count <= maxBytes else { throw PlaylistInterchangeError.tooLarge }
-        return bytes
+        var byteCount = "#EXTM3U\n".utf8.count
+        for path in paths {
+            guard safeRelativePath(path) == path else { throw PlaylistInterchangeError.invalid }
+            byteCount += path.utf8.count + 1
+            guard byteCount <= maxBytes else { throw PlaylistInterchangeError.tooLarge }
+        }
+        return Data(("#EXTM3U\n" + paths.joined(separator: "\n") + "\n").utf8)
     }
 
     /// Move one complete, job-owned staged file into a new destination. Existing files are never overwritten.
@@ -261,7 +263,8 @@ public struct PlaylistInterchange: Sendable {
     }
 
     private static func displayLabel(_ text: String) -> String {
-        let clean = text.unicodeScalars.filter { !CharacterSet.controlCharacters.union(.newlines).contains($0) }
+        let unsafeCharacters = CharacterSet.controlCharacters.union(.newlines)
+        let clean = text.unicodeScalars.filter { !unsafeCharacters.contains($0) }
         return String(decoding: String(String.UnicodeScalarView(clean)).utf8.prefix(240), as: UTF8.self)
     }
 

@@ -20,14 +20,10 @@ enum PlaylistFiles {
         } catch SelectedFileError.invalid {
             throw PlaylistInterchangeError.invalid
         }
-        switch fileExtension {
-        case "m3u", "m3u8":
-            return try PlaylistInterchange(
-                m3u: bytes, name: source.deletingPathExtension().lastPathComponent,
-                allowLegacyEncoding: fileExtension == "m3u")
-        case "json": return try PlaylistInterchange(manifest: bytes)
-        default: throw PlaylistInterchangeError.invalid
-        }
+        if fileExtension == "json" { return try PlaylistInterchange(manifest: bytes) }
+        return try PlaylistInterchange(
+            m3u: bytes, name: source.deletingPathExtension().lastPathComponent,
+            allowLegacyEncoding: fileExtension == "m3u")
     }
 
     @concurrent
@@ -186,7 +182,7 @@ enum PlaylistFiles {
             result = Result {
                 try source.validateFile(at: readable)
                 let (sha256, byteCount) = try AudioImport.fingerprint(readable, maximumBytes: Int64(size))
-                guard sizes.contains(byteCount), byteCount == Int64(size) else { return nil }
+                guard byteCount == Int64(size) else { return nil }
                 return .init(sha256: sha256, byteCount: byteCount)
             }
         }

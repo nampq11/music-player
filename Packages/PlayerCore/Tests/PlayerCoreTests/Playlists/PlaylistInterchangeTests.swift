@@ -188,3 +188,10 @@ private func fingerprint(_ hex: String) -> PlaylistInterchange.Fingerprint {
             folderFingerprints: [Data(composed.utf8): fingerprint("a"), Data(decomposed.utf8): fingerprint("b")])
             == [.matched(a.id), .matched(b.id), .unsupported])
 }
+
+@Test func m3uExportRejectsAnOversizedOutputBeforeJoiningReferences() throws {
+    let path = String(repeating: "a", count: 4090) + ".wav"
+    #expect(throws: PlaylistInterchangeError.tooLarge) {
+        _ = try PlaylistInterchange.encodeM3U(paths: Array(repeating: path, count: 1100))
+    }
+}
