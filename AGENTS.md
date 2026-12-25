@@ -33,3 +33,10 @@
 
 Update the affected principle document in the same change when behavior, decisions or threats change.
 Keep temporary implementation plans and task tracking outside the principle documents.
+
+## Changelog
+
+- Keep [CHANGELOG.md](CHANGELOG.md) focused on notable user-visible changes, not plans or implementation logs.
+- Record only integrated changes under Unreleased, grouped by Added, Changed, Fixed, Deprecated, Removed, or Security as applicable. Reference relevant GitHub issues or pull requests when useful.
+- For parallel work, the orchestrator or release owner consolidates entries after integration to avoid competing changelog edits.
+- Move Unreleased entries into a dated version section only for an approved release. Do not imply an unpublished version or unverified feature has been released.
