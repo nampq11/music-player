@@ -87,27 +87,12 @@ final class LibraryStore {
     }
 
     private func commitImportedTrack(_ candidate: Track, storage: LibraryStorage) async throws {
-        // Earlier app versions have no digest. Compare only same-size legacy files off the UI actor.
-        let legacy = tracks.filter { $0.contentHash == nil && $0.byteCount == candidate.byteCount }
-        let duplicate = try await Self.matchingLegacyTrack(for: candidate, among: legacy, storage: storage)
+        // Earlier app versions have no digest. Read a snapshot off-actor, then reject if any matching legacy
+        // identity still exists; a removal while comparing one duplicate must not hide another duplicate.
+        let matches = try await storage.matchingLegacyTracks(for: candidate, among: tracks)
         try Task.checkCancellation()
-        if let duplicate, tracks.contains(where: { $0.id == duplicate }) {
-            throw CatalogError.duplicateTrack
-        }
+        if !matches.isEmpty, tracks.contains(where: { matches.contains($0.id) }) { throw CatalogError.duplicateTrack }
         try commit { try $0.insert(candidate) }
-    }
-
-    @concurrent
-    private static func matchingLegacyTrack(for candidate: Track, among legacy: [Track], storage: LibraryStorage)
-        async throws -> UUID?
-    {
-        guard let file = storage.audioURL(for: candidate) else { return nil }
-        for track in legacy {
-            try Task.checkCancellation()
-            guard let old = storage.readableAudioURL(for: track) else { continue }
-            if FileManager.default.contentsEqual(atPath: old.path, andPath: file.path) { return track.id }
-        }
-        return nil
     }
 
     func refreshAlbumTags() async {

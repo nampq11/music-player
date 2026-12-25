@@ -304,7 +304,12 @@ private func fixture(_ title: String = "Song", hash: String? = nil) -> Track {
     let song = root.appendingPathComponent("First.wav")
     let second = nested.appendingPathComponent("Second.FLAC")
     let outside = other.appendingPathComponent("Private.wav")
-    for file in [song, second, outside, root.appendingPathComponent("Readme.txt")] {
+    let hidden = root.appendingPathComponent(".Hidden", isDirectory: true)
+    try files.createDirectory(at: hidden, withIntermediateDirectories: false)
+    for file in [
+        song, second, outside, root.appendingPathComponent("Readme.txt"),
+        root.appendingPathComponent(".Hidden.wav"), hidden.appendingPathComponent("Skipped.wav"),
+    ] {
         try Data([0, 0]).write(to: file)
     }
     try files.createSymbolicLink(at: root.appendingPathComponent("Link.wav"), withDestinationURL: outside)
@@ -642,4 +647,28 @@ private func recordedDigest(_ track: Track) -> LibraryBackup.Fingerprint? {
     #expect(throws: (any Error).self) { current = try preview.restore(replacing: current, in: storage) }
     #expect(current == original)
     #expect(try Data(contentsOf: held.appendingPathComponent("library.json")) == before)
+}
+
+@Test func legacyByteMatchesKeepAllSurvivingIdentitiesAfterConcurrentRemoval() async throws {
+    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    let storage = try LibraryStorage(at: temporary)
+    let first = fixture("Legacy first")
+    let second = fixture("Legacy second")
+    let different = fixture("Different content")
+    let modern = fixture("Has hash", hash: String(repeating: "a", count: 64))
+    let candidate = fixture("New import", hash: String(repeating: "b", count: 64))
+    let original = Data([0, 0, 0, 0])
+    var catalog = LibraryCatalog()
+    for track in [first, second, different, modern, candidate] {
+        let file = try #require(storage.audioURL(for: track))
+        try (track == different ? Data([1, 0, 0, 0]) : original).write(to: file)
+        if track != candidate { try catalog.insert(track) }
+    }
+    let matches = try await storage.matchingLegacyTracks(for: candidate, among: catalog.tracks)
+    #expect(matches == [first.id, second.id])
+    try catalog.remove(first.id)  // The first match disappeared while the worker was comparing files.
+    #expect(catalog.tracks.contains { matches.contains($0.id) })
+    try catalog.remove(second.id)
+    #expect(!catalog.tracks.contains { matches.contains($0.id) })
 }

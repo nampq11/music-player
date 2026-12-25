@@ -276,6 +276,18 @@ struct NativeImportCheck {
         try Data("not a media file".utf8).write(to: folder.appendingPathComponent("Invalid.mp3"))
         let link = album.appendingPathComponent("Linked.wav")
         try manager.createSymbolicLink(at: link, withDestinationURL: first)
+        try silentWAV(frames: 500).write(to: folder.appendingPathComponent(".Hidden.wav"))
+        let package = folder.appendingPathComponent("Fixture.app", isDirectory: true)
+        let contents = package.appendingPathComponent("Contents", isDirectory: true)
+        let resources = contents.appendingPathComponent("Resources", isDirectory: true)
+        try manager.createDirectory(at: resources, withIntermediateDirectories: true)
+        let info: [String: Any] = [
+            "CFBundleIdentifier": "local.fixture.package", "CFBundlePackageType": "APPL", "CFBundleName": "Fixture",
+        ]
+        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try plist.write(to: contents.appendingPathComponent("Info.plist"))
+        try require(try package.resourceValues(forKeys: [.isPackageKey]).isPackage == true, "package fixture")
+        try silentWAV(frames: 600).write(to: resources.appendingPathComponent("Inside.wav"))
 
         let storage = try LibraryStorage(at: root.appendingPathComponent("Batch Library", isDirectory: true))
         var catalog = LibraryCatalog()

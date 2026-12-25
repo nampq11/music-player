@@ -39,7 +39,9 @@ public struct ImportSource: Sendable {
         else { throw CatalogError.invalidIndex }
         var fresh = url
         fresh.removeAllCachedResourceValues()
-        let values = try fresh.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
+        let values = try fresh.resourceValues(forKeys: [
+            .isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .isPackageKey,
+        ])
         guard values.isSymbolicLink == false else { throw CatalogError.invalidIndex }
         return values
     }
@@ -71,7 +73,7 @@ public struct ImportSelection: Sendable {
         visited += 1
         do {
             let kind = try ImportSource.attributes(selection)
-            if kind.isDirectory == true {
+            if kind.isDirectory == true && kind.isPackage != true {
                 scanFolder(selection)
             } else {
                 addFile(ImportSource(selection), kind: kind)
@@ -105,7 +107,7 @@ public struct ImportSelection: Sendable {
         guard
             let children = FileManager.default.enumerator(
                 at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey],
-                options: [],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants],
                 errorHandler: { _, _ in
                     errors += 1
                     return !Task.isCancelled && errors <= budget
@@ -126,7 +128,9 @@ public struct ImportSelection: Sendable {
             inspected += 1
             do {
                 let kind = try ImportSource.attributes(child)
-                if kind.isDirectory != true {
+                if kind.isPackage == true {
+                    children.skipDescendants()
+                } else if kind.isDirectory != true {
                     children.skipDescendants()
                     addFile(ImportSource(child, folder: folder), kind: kind)
                 }

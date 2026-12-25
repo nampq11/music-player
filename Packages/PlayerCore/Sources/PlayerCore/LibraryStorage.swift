@@ -55,6 +55,24 @@ public struct LibraryStorage: Sendable {
         return url
     }
 
+    /// Old imports have no digest. Collect every byte-identical legacy identity in this snapshot;
+    /// the catalog owner will intersect these matches with the live catalog after the async read.
+    @concurrent
+    public func matchingLegacyTracks(for candidate: Track, among tracks: [Track]) async throws -> Set<UUID> {
+        guard let candidateFile = readableAudioURL(for: candidate) else { return [] }
+        var matches = Set<UUID>()
+        for track in tracks {
+            try Task.checkCancellation()
+            guard track.contentHash == nil, track.byteCount == candidate.byteCount,
+                let file = readableAudioURL(for: track)
+            else { continue }
+            if FileManager.default.contentsEqual(atPath: file.path, andPath: candidateFile.path) {
+                matches.insert(track.id)
+            }
+        }
+        return matches
+    }
+
     public func artworkURL(for id: UUID) -> URL { artwork.appendingPathComponent("\(id.uuidString).jpg") }
 
     /// Generated artwork is read back only while it remains a bounded, regular local file.
