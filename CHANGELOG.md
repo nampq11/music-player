@@ -13,6 +13,12 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 - Play All and Shuffle All for library collections, favorites, and playlists, with reversible shuffle order. ([#7](https://github.com/nampq11/music-player/issues/7))
 - Local cover artwork in system Now Playing, Lock Screen, and Control Center where supported by iOS. ([#8](https://github.com/nampq11/music-player/issues/8))
 
+- Import individual files and folders through Files, with bounded discovery, progress, cancellation, and categorized results. Hidden items and package contents are excluded from folder discovery, and committed imports remain available after cancellation. ([#12](https://github.com/nampq11/music-player/issues/12))
+- View logical library storage usage and confirm removal of multiple app-owned songs without deleting original Files sources. Unindexed files are reported, not automatically deleted. ([#13](https://github.com/nampq11/music-player/issues/13))
+- Export a local metadata-only backup and preview recovery of playlists, favorites, and library sort against independently retained original audio files. No account or audio upload is required. ([#14](https://github.com/nampq11/music-player/issues/14))
+- Read supported embedded lyrics and import authorized local LRC files, highlighting supplied timestamps without fetching lyrics online. ([#15](https://github.com/nampq11/music-player/issues/15))
+- Optional Track and Album ReplayGain attenuation for supported ID3 and FLAC tags, Off by default. It does not boost quieter audio or change the system volume or imported bytes. Physical output verification remains outstanding. ([#11](https://github.com/nampq11/music-player/issues/11))
+
 ### Changed
 
 - Order albums by disc and track for supported ID3 and iTunes tags, group compilations by album artist when available, and use a consistent fallback for missing tags. Older libraries can refresh uninspected album details without reimporting or rewriting audio. ([#5](https://github.com/nampq11/music-player/issues/5))
@@ -25,7 +31,7 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 - Bound and validate local artwork and album artist metadata without fetching remote covers or modifying imported audio. ([#5](https://github.com/nampq11/music-player/issues/5), [#8](https://github.com/nampq11/music-player/issues/8))
 
-Physical-device acceptance remains open in [#9](https://github.com/nampq11/music-player/issues/9).
+Physical-device acceptance remains open in [#9](https://github.com/nampq11/music-player/issues/9). Gapless playback has not been verified; device transition and performance measurements remain tracked in [#10](https://github.com/nampq11/music-player/issues/10) and [#16](https://github.com/nampq11/music-player/issues/16).
 
 ## 0.1.0 — Working MVP (milestone baseline)
 
