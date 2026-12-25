@@ -4,6 +4,10 @@ public enum RepeatMode: String, Codable, Sendable {
     case off, all, one
 }
 
+public enum QueuePlacement: Sendable {
+    case next, last
+}
+
 public struct QueueEntry: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let track: Track
@@ -57,6 +61,21 @@ public struct PlaybackQueue: Sendable {
         entries.append(entry)
         unshuffledOrder?.append(entry.id)
         if currentIndex == nil { currentIndex = 0 }
+    }
+
+    public mutating func enqueue(_ tracks: [Track], at placement: QueuePlacement) {
+        guard !tracks.isEmpty else { return }
+        guard placement == .next, let currentIndex else {
+            for track in tracks { enqueue(track) }
+            return
+        }
+        let currentID = entries[currentIndex].id
+        let additions = tracks.map { QueueEntry($0) }
+        entries.insert(contentsOf: additions, at: currentIndex + 1)
+        // Preserve the requested successor even if shuffle is turned off before it plays.
+        if let originalIndex = unshuffledOrder?.firstIndex(of: currentID) {
+            unshuffledOrder?.insert(contentsOf: additions.lazy.map(\.id), at: originalIndex + 1)
+        }
     }
 
     @discardableResult
@@ -225,7 +244,7 @@ extension PlaybackQueue {
     fileprivate init(entries: [QueueEntry], selected: UUID?, mode: RepeatMode, originalOrder: [UUID]?) {
         self.entries = entries
         repeatMode = mode
-        unshuffledOrder = originalOrder
+        unshuffledOrder = entries.isEmpty ? nil : originalOrder
         restoreSelection(to: selected)
     }
 }
