@@ -13,6 +13,21 @@ SwiftUI and Observation present one local library on iOS 18+. The target device 
 
 The system Now Playing publisher uses only the selected track’s generated JPEG thumbnail. A track change clears its old artwork immediately and cancels any pending decode. One image is retained across transport and progress updates; an unreadable thumbnail leaves the text and transport controls intact.
 
+### Source layout
+
+Folders describe ownership within the existing SwiftPM targets. Start with the code that owns the behavior and keep its private helpers nearby.
+
+| Under [Sources/MusicPlayer](../Sources/MusicPlayer) | What belongs here |
+| --- | --- |
+| [App](../Sources/MusicPlayer/App) | `MusicPlayerApp` creates the library and playback service and connects lifecycle events. `AppRootView` composes tabs, navigation stacks, the bottom accessory, global search state, the Files picker and top-level sheets. |
+| [Core](../Sources/MusicPlayer/Core) | `Playback` owns the player, system bindings and route snapshots. `Library` owns catalog publication, file access, backup, lyrics and song ordering. `Import` coordinates Files access and inspects owned audio copies. Keep queue mutations in `PlaybackService` and catalog transactions in `LibraryStore`. |
+| [Features](../Sources/MusicPlayer/Features) | Place screens and their local controls in Library, Playlists, Search, Recap, Import, Player or Settings. Library requests an import. Import displays progress and results. Player provides the mini player, Now Playing, queue, lyrics, timer and track information. Settings includes backup, storage and skipped songs. |
+| [Shared](../Sources/MusicPlayer/Shared) | Move UI here when multiple features use it. `Components` contains reusable rows, artwork, controls and modifiers. `Theme` contains the adaptive accent. Formatting and the JSON export document serve multiple screens. |
+
+In [PlayerCore](../Packages/PlayerCore/Sources/PlayerCore), put track and release metadata in `Models`, catalog relationships and pins in `Library`, file discovery in `Import`, and library files and backups in `Storage`. Keep queue policy and checkpoints in `Playback`, codec and gain rules in `Audio`, and playlist edits and smart rules in `Playlists`. `Search`, `Lyrics` and `Statistics` own query matching, lyric parsing and sidecars, and listening measurements respectively. `Shared` holds the array move operation used by pins, playlists and the queue.
+
+Mirror these domains in [PlayerCoreTests](../Packages/PlayerCore/Tests/PlayerCoreTests). Shared fixtures live in `Support` and the cross-domain scale test lives in `Performance`. SwiftPM discovers nested sources. The [macOS importer smoke build](../scripts/build_native_import.py) also discovers PlayerCore recursively and lists the compatible app files explicitly.
+
 ### Dynamic collections and local continuation
 
 Smart playlists store versioned predicates, not track membership. Existing catalogs start with no custom rules. The limited AND/OR vocabulary delegates metadata comparison to the same filters as Search and reads recorded play counts and last-play dates from the same local totals as Recap. The six built-ins explain their thresholds. Missing import dates or codecs are not guessed; “Never Played” means no retained recorded start, not a lifetime claim. Cancellable evaluation uses an immutable snapshot away from the UI actor. Pinning keeps only a built-in identity or saved definition ID. Smart definitions and their pins are not part of a Files backup.

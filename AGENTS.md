@@ -16,6 +16,11 @@
 - Use English for source code, comments, UI labels, tests, and documentation.
 - Keep Apple-specific code in the app; keep the portable core independent of Apple frameworks.
 
+## Placement
+
+- Follow the [source layout](docs/DESIGN.md#source-layout). Keep app navigation in `App`, native services in `Core` and screens in their owning `Features` folder. Use `Shared` for code already used by multiple features.
+- Match portable tests to the owning PlayerCore domain. When moving native importer inputs, update [the smoke build](scripts/build_native_import.py) and check CI scope coverage.
+
 ## Verification
 
 - Follow the path-based CI policy in [README.md](README.md#verification-and-release-gate). Use draft PRs for implementation/review and mark them ready only after portable review. Before merging, require the exact checked-out candidate's `scope`, selected `portable` and `ios-native` checks, and the stable `ios` merge gate to pass; only scope-authorized skips are acceptable. Never merge a draft whose required Apple checks are deferred.
