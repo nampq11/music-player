@@ -8,6 +8,7 @@ struct LibraryView: View {
     let playback: PlaybackService
 
     @Environment(\.colorScheme) private var colorScheme
+    private var displayPreferences = LibraryDisplayPreferences()
     @State private var importing = false
     @State private var showingPlayer = false
     @State private var showingImportReport = false
@@ -44,6 +45,7 @@ struct LibraryView: View {
             .modifier(PlayerErrorAlert(enabled: !showingPlayer && !showingImportReport))
             .environment(library)
             .environment(playback)
+            .environment(\.libraryDisplay, displayPreferences.options)
             .tint(colorScheme == .dark ? AppAccent.dark : AppAccent.light)
     }
 
@@ -59,7 +61,7 @@ struct LibraryView: View {
     @available(iOS 26.1, *)
     private var modernTabs: some View {
         TabView {
-            Tab("Library", systemImage: "music.note.house") {
+            Tab("Library", systemImage: "books.vertical") {
                 NavigationStack { LibraryBrowser { importing = true } }
             }
             Tab("Playlists", systemImage: "music.note.list") {
@@ -79,7 +81,7 @@ struct LibraryView: View {
 
     private var legacyTabs: some View {
         TabView {
-            legacyTab("Library", icon: "music.note.house") {
+            legacyTab("Library", icon: "books.vertical") {
                 LibraryBrowser { importing = true }
             }
             legacyTab("Playlists", icon: "music.note.list") {
@@ -104,7 +106,7 @@ struct LibraryView: View {
                     VStack(spacing: 0) {
                         ImportStatus(open: { showingImportReport = true })
                         if let track = playback.currentTrack {
-                            Divider()
+                            if library.importReport != nil { Divider().accessibilityHidden(true) }
                             MiniPlayer(track: track, open: { showingPlayer = true })
                         }
                     }
@@ -117,8 +119,8 @@ struct LibraryView: View {
 
 /// The app accent: indigo in light appearance, lavender on dark surfaces such as Now Playing.
 enum AppAccent {
-    static let light = Color(red: 0.31, green: 0.32, blue: 0.47)
-    static let dark = Color(red: 0.79, green: 0.80, blue: 0.96)
+    static let light = Color(red: 84.0 / 255, green: 80.0 / 255, blue: 120.0 / 255)
+    static let dark = Color(red: 201.0 / 255, green: 198.0 / 255, blue: 241.0 / 255)
 }
 
 @available(iOS 26.1, *)
@@ -286,15 +288,14 @@ private struct MiniPlayer: View {
                 HStack(spacing: 8) {
                     if !compact || !typeSize.isAccessibilitySize {
                         CoverArt(url: library.artworkURL(for: track))
-                            .frame(width: compact ? 34 : 44, height: compact ? 34 : 44)
+                            .frame(width: compact ? 34 : 42, height: compact ? 34 : 42)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title).font(.subheadline.weight(.semibold))
+                        Text(track.title).font(.subheadline.weight(.medium))
                             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         if !compact {
                             Text(track.artist).font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                            MiniPlayerProgress()
                         }
                     }
                     Spacer(minLength: 0)
@@ -305,12 +306,16 @@ private struct MiniPlayer: View {
             .accessibilityLabel("Now Playing, \(track.title), \(track.artist)")
             Button(action: playback.toggle) {
                 Image(systemName: playback.playbackRequested ? "pause.fill" : "play.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel(playback.playbackRequested ? "Pause" : "Play")
             if !compact && !typeSize.isAccessibilitySize {
                 Button(action: playback.next) {
-                    Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+                    Image(systemName: "forward.end.fill")
+                        .foregroundStyle(playback.queue.hasNext ? Color.primary : Color.secondary)
+                        .frame(width: 44, height: 44)
                 }
                 .disabled(!playback.queue.hasNext)
                 .accessibilityLabel("Next song")
@@ -319,6 +324,13 @@ private struct MiniPlayer: View {
         .buttonStyle(.plain)
         .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, 4)
+        .overlay(alignment: .bottom) {
+            if !compact {
+                MiniPlayerProgress()
+                    .padding(.horizontal, 12)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
@@ -386,7 +398,7 @@ private struct SearchView: View {
             if request.term.isEmpty {
                 ContentUnavailableView(
                     "Search your library", systemImage: "magnifyingglass",
-                    description: Text("Find a song by title, artist, or album."))
+                    description: Text("Find a song, album, or artist."))
             } else if let results, results.request == request {
                 resultList(results)
             } else {
@@ -439,6 +451,7 @@ private struct SearchView: View {
                     }
                 }
                 .listStyle(.plain)
+                .listSectionSpacing(.compact)
             }
         }
     }
