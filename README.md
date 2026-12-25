@@ -63,6 +63,17 @@ Stage new Swift files before running the formatter so they are included. The for
 
 ## Verification and release gate
 
+CI selects jobs from the actual Git diff on pull requests and pushes to `main`. The lightweight `scope` job always runs static project checks and scope regression tests without installing Swift or using an Apple runner.
+
+| Changed paths | Portable Swift checks | iOS build and simulator |
+| --- | --- | --- |
+| Documentation, documentation images, repository templates and metadata, icon SVG design source | Skip | Skip |
+| PlayerCore unit tests, Swift formatter or lint configuration | Run | Skip |
+| `Info.plist`, `xtool.yml`, packaged app icon PNG or privacy manifest | Skip | Run |
+| Production Swift, package manifests or locks, CI and verification scripts, unknown paths | Run | Run |
+
+Mixed changes run the union of affected jobs; an unavailable or empty diff and manual workflow dispatch run both. Only stale PR revisions are canceled; a later documentation merge cannot cancel an earlier main build. When configuring required status checks, require `scope`, `portable` and `ios`. A selected job must pass; intentional skips based on a passing `scope` are not failures. Physical-device verification remains required before a release.
+
 Portable tests cover catalog migration, original-byte copying, validation, playlist operations, bounded history, queue changes and paused restoration. CI additionally builds an unsigned iPhone bundle with xtool on a supported Apple SDK runner; the native importer smoke uses a disposable **silent** PCM fixture without playback. CI requires a compatible installed iOS 27 simulator, installs and launches the app on a fresh profile, then captures empty and populated library screenshots in light and dark appearance using synthetic metadata and a paused silent-file checkpoint. The screenshots are available as the short-lived `simulator-ui-previews` artifact; a required local Tesseract OCR check (CI-only, installed from Homebrew if absent) requires the selected track's title in the bottom quarter of both populated images. This detects a missing mini player, not general pixel differences or playback behavior. It prefers iPhone 15 and reports the actual model and runtime if a different iPhone profile is required. No test plays music. These checks cannot establish physical-device behavior. See the pull request checks for the exact revision’s outcome.
 
 Before shipping on the target phone:
