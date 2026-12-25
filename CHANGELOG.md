@@ -7,7 +7,25 @@ Versioned releases follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-No changes recorded yet.
+### Added
+
+- Play Next and Play Last for songs, albums, and playlists, preserving the current playback position and allowing repeated queue entries. ([#6](https://github.com/nampq11/music-player/issues/6))
+- Play All and Shuffle All for library collections, favorites, and playlists, with reversible shuffle order. ([#7](https://github.com/nampq11/music-player/issues/7))
+- Local cover artwork in system Now Playing, Lock Screen, and Control Center where supported by iOS. ([#8](https://github.com/nampq11/music-player/issues/8))
+
+### Changed
+
+- Order albums by disc and track for supported ID3 and iTunes tags, group compilations by album artist when available, and use a consistent fallback for missing tags. Older libraries can refresh uninspected album details without reimporting or rewriting audio. ([#5](https://github.com/nampq11/music-player/issues/5))
+
+### Fixed
+
+- Keep an empty queue unshuffled after restoring a checkpoint whose previously saved tracks are no longer available. ([#6](https://github.com/nampq11/music-player/issues/6))
+
+### Security
+
+- Bound and validate local artwork and album artist metadata without fetching remote covers or modifying imported audio. ([#5](https://github.com/nampq11/music-player/issues/5), [#8](https://github.com/nampq11/music-player/issues/8))
+
+Physical-device acceptance remains open in [#9](https://github.com/nampq11/music-player/issues/9).
 
 ## 0.1.0 — Working MVP (milestone baseline)
 
