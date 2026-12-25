@@ -17,7 +17,7 @@ struct PlaybackQueueView: View {
                             // Only the full queue has the same move offsets as PlaybackQueue.
                             let indexed = entries.indices.lazy.map { (index: $0, entry: entries[$0]) }
                             ForEach(indexed, id: \.entry.id) { index, entry in
-                                QueueRow(entry: entry, isCurrent: current == index)
+                                QueueRow(entry: entry, isCurrent: current == index, showsCurrentMarker: true)
                                     .moveActions(
                                         index: index, count: entries.count,
                                         move: playback.moveQueue(fromOffsets:toOffset:))
@@ -90,20 +90,47 @@ struct PlaybackQueueView: View {
     }
 
     private func browsingRow(_ entry: QueueEntry, current: Bool = false) -> some View {
-        QueueRow(entry: entry, isCurrent: current)
-            .swipeActions {
-                Button(role: .destructive) {
-                    playback.removeEntries([entry.id])
+        HStack(spacing: 4) {
+            QueueRow(entry: entry, isCurrent: current)
+            if current {
+                Button {
+                    guard playback.queue.currentEntryID == entry.id else { return }
+                    playback.toggle()
                 } label: {
-                    Label("Remove", systemImage: "minus.circle")
+                    Image(systemName: playback.playbackRequested ? "pause.fill" : "play.fill")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(playback.playbackRequested ? "Pause current song" : "Play current song")
             }
+            Menu {
+                Button("Remove from Queue", systemImage: "minus.circle", role: .destructive) {
+                    playback.removeEntries([entry.id])
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Queue actions for \(entry.track.title)")
+        }
+        .swipeActions {
+            Button(role: .destructive) {
+                playback.removeEntries([entry.id])
+            } label: {
+                Label("Remove", systemImage: "minus.circle")
+            }
+        }
     }
 }
 
 private struct QueueRow: View {
     let entry: QueueEntry
     let isCurrent: Bool
+    var showsCurrentMarker = false
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -116,11 +143,11 @@ private struct QueueRow: View {
                 CoverArt(url: library.artworkURL(for: entry.track))
                     .frame(width: isCurrent ? 56 : 44, height: isCurrent ? 56 : 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.track.title).font(isCurrent ? .headline : .body)
-                    Text(entry.track.artist).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: entry.track.title).font(isCurrent ? .headline : .body)
+                    Text(verbatim: entry.track.artist).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                if isCurrent, !typeSize.isAccessibilitySize {
+                if isCurrent, showsCurrentMarker, !typeSize.isAccessibilitySize {
                     Image(systemName: "waveform")
                         .foregroundStyle(.tint)
                         .accessibilityHidden(true)
@@ -149,11 +176,15 @@ struct SleepTimerMenu: View {
                 Button("\(minutes) minutes") { playback.setSleepTimer(minutes: minutes) }
             }
         } label: {
-            if let deadline = playback.sleepDeadline {
-                Label("Until \(deadline.formatted(date: .omitted, time: .shortened))", systemImage: "moon.fill")
-            } else {
-                Label(title, systemImage: "moon")
+            Group {
+                if let deadline = playback.sleepDeadline {
+                    Label("Until \(deadline.formatted(date: .omitted, time: .shortened))", systemImage: "moon.fill")
+                } else {
+                    Label(title, systemImage: "moon")
+                }
             }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .accessibilityLabel("Sleep timer")
         .accessibilityValue(
@@ -164,45 +195,91 @@ struct SleepTimerMenu: View {
 }
 
 struct AudioInformationView: View {
+    let trackID: UUID?
+    @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(trackID: UUID? = nil) {
+        self.trackID = trackID
+    }
+
+    private var selectedTrack: Track? {
+        guard let id = trackID ?? playback.currentTrack?.id else { return nil }
+        return library.tracks.first { $0.id == id }
+    }
 
     var body: some View {
-        List {
-            if let track = playback.currentTrack {
-                Section("Source") {
-                    LabeledContent("File type", value: track.format)
-                    LabeledContent("Codec", value: track.codec ?? "Not reported")
-                    LabeledContent("Sample rate", value: rateText(track.sampleRate))
-                    if let channels = track.channels {
-                        LabeledContent("Channels", value: String(channels))
+        Group {
+            if let song = selectedTrack {
+                List {
+                    Section {
+                        trackHeader(song)
                     }
-                    if let bits = track.bitDepth {
-                        LabeledContent("Bit depth", value: "\(bits) bits")
+                    Section("File") {
+                        LabeledContent("Album", value: song.album)
+                        LabeledContent("Format", value: song.format)
+                        LabeledContent("Codec", value: song.codec ?? "Not reported")
+                        LabeledContent("Sample rate", value: rateText(song.sampleRate))
+                        if let channels = song.channels {
+                            LabeledContent("Channels", value: String(channels))
+                        }
+                        if let bits = song.bitDepth {
+                            LabeledContent("Bit depth", value: "\(bits) bits")
+                        }
+                        LabeledContent("Duration", value: timeString(song.duration))
+                        LabeledContent(
+                            "File size",
+                            value: ByteCountFormatter.string(
+                                fromByteCount: song.byteCount, countStyle: .file
+                            ))
+                        LabeledContent(
+                            "Storage", value: library.fileURL(for: song) == nil ? "Unavailable" : "On device")
                     }
-                    LabeledContent("Duration", value: timeString(track.duration))
-                    LabeledContent(
-                        "File size",
-                        value: ByteCountFormatter.string(
-                            fromByteCount: track.byteCount, countStyle: .file
-                        ))
+                    Section {
+                        LabeledContent("Session sample rate", value: sessionRate(for: song))
+                    } header: {
+                        Text("Audio Output")
+                    } footer: {
+                        Text(
+                            "iOS negotiates this rate with the active route. It is shown for the selected song while the audio session is active. A matching source and session rate does not establish bit-perfect output."
+                        )
+                    }
                 }
-                Section {
-                    LabeledContent(
-                        "Session sample rate",
-                        value: playback.outputSampleRate == nil
-                            ? "Inactive or unavailable" : rateText(playback.outputSampleRate))
-                } header: {
-                    Text("Output")
-                } footer: {
-                    Text(
-                        "iOS negotiates this rate with the active route. A matching source and session rate does not establish bit-perfect output."
-                    )
-                }
+                .listStyle(.insetGrouped)
             } else {
-                Text("Select a song to see its audio information.").foregroundStyle(.secondary)
+                ContentUnavailableView(
+                    trackID == nil ? "No song selected" : "Song unavailable", systemImage: "music.note",
+                    description: Text(
+                        trackID == nil
+                            ? "Select a song to see its audio information."
+                            : "This song is no longer in your library."))
             }
         }
-        .navigationTitle("Audio Information")
+        .navigationTitle("Track Info")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func trackHeader(_ song: Track) -> some View {
+        let layout =
+            typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            CoverArt(url: library.artworkURL(for: song))
+                .frame(width: 80, height: 80)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: song.title).font(.title3.weight(.semibold))
+                Text(verbatim: song.artist).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func sessionRate(for song: Track) -> String {
+        guard playback.currentTrack?.id == song.id else { return "Not current" }
+        guard let rate = playback.outputSampleRate else { return "Inactive or unavailable" }
+        return rateText(rate)
     }
 
     private func rateText(_ rate: Double?) -> String {
@@ -267,6 +344,7 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Songs", value: String(library.tracks.count))
                 LabeledContent("Playlists", value: String(library.playlists.count))
+                NavigationLink("Library Display") { LibraryDisplaySettingsView() }
                 NavigationLink("Library Storage") { LibraryStorageView() }
                 if library.isRefreshingAlbumTags {
                     ProgressView("Refreshing album details…")

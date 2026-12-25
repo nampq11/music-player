@@ -5,17 +5,22 @@ import SwiftUI
 struct PlaylistsView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.libraryDisplay) private var display
     @State private var creating = false
     @State private var name = ""
+
+    private var compact: Bool { display.compactRows && !typeSize.isAccessibilitySize }
+    private var coverSize: CGFloat { compact ? 36 : 44 }
+    private var rowPadding: CGFloat { compact ? 2 : 5 }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                featuredCollections
-                    .padding(.bottom, 24)
+                savedCollections
+                    .padding(.bottom, 20)
 
                 Text("Your playlists")
-                    .font(.title2.bold())
+                    .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 8)
 
@@ -38,7 +43,7 @@ struct PlaylistsView: View {
                     HistoryView()
                 } label: {
                     HStack {
-                        Text("Playback history")
+                        Label("Playback history", systemImage: "clock.arrow.circlepath")
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
@@ -67,66 +72,78 @@ struct PlaylistsView: View {
         }
     }
 
-    private var featuredCollections: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 2)
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
-            collectionCard(.favorites, symbol: "heart", count: library.favoriteIDs.count, color: .tint)
-            collectionCard(
-                .recent, symbol: "clock", count: Set(library.history.lazy.map(\.trackID)).count, color: .teal)
+    private var savedCollections: some View {
+        VStack(spacing: 0) {
+            collectionRow(.favorites, count: library.favoriteIDs.count)
+            Divider().accessibilityHidden(true)
+            collectionRow(.recent, count: Set(library.history.lazy.map(\.trackID)).count)
         }
     }
 
-    private func collectionCard(_ kind: CollectionKind, symbol: String, count: Int, color: some ShapeStyle) -> some View
-    {
+    private func collectionRow(_ kind: CollectionKind, count: Int) -> some View {
         NavigationLink {
             SongCollection(kind: kind)
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.title3)
-                    .foregroundStyle(color)
+            HStack(spacing: 12) {
+                Image(systemName: kind.symbol)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(.tint)
+                    .frame(width: coverSize, height: coverSize)
                     .accessibilityHidden(true)
-                Spacer(minLength: 12)
-                Text(kind.title).font(.headline)
-                Text(songCountLabel(count)).font(.subheadline).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(kind.title).font(.body.weight(.medium))
+                    Text(songCountLabel(count)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-            .padding(14)
-            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+            .frame(minHeight: 44)
+            .padding(.vertical, rowPadding)
+            .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
         }
     }
 
     private var playlistRows: some View {
-        // Avoid indexing the whole library on every render; only playlist tracks can supply a cover.
-        let wanted = Set(library.playlists.flatMap(\.trackIDs))
-        let artwork = Dictionary(
-            uniqueKeysWithValues: library.tracks.lazy.filter { $0.artworkAvailable == true && wanted.contains($0.id) }
-                .map { ($0.id, $0) })
+        // Only look for real stored covers when they are visible.
+        let artwork = display.showsArtwork ? playlistArtwork() : [:]
         return ForEach(library.playlists) { playlist in
             HStack(spacing: 4) {
                 NavigationLink {
                     PlaylistDetail(id: playlist.id)
                 } label: {
-                    let cover = playlist.trackIDs.lazy.compactMap { artwork[$0] }.first
                     HStack(spacing: 12) {
-                        CoverArt(url: cover.flatMap { library.artworkURL(for: $0) }, placeholder: "music.note.list")
-                            .frame(width: 56, height: 56)
+                        if display.showsArtwork {
+                            let cover = playlist.trackIDs.lazy.compactMap { artwork[$0] }.first
+                            CoverArt(url: cover.flatMap { library.artworkURL(for: $0) }, placeholder: "music.note.list")
+                                .frame(width: coverSize, height: coverSize)
+                        }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(playlist.name).font(.headline)
-                            Text(songCountLabel(playlist.trackIDs.count)).font(.subheadline).foregroundStyle(.secondary)
+                            Text(playlist.name).font(.body.weight(.medium))
+                            Text(songCountLabel(playlist.trackIDs.count)).font(.caption).foregroundStyle(.secondary)
                         }
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                     .accessibilityElement(children: .combine)
                 }
                 PlaylistActions(playlist: playlist)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, rowPadding)
             Divider().accessibilityHidden(true)
         }
+    }
+
+    private func playlistArtwork() -> [UUID: Track] {
+        let wanted = Set(library.playlists.lazy.flatMap(\.trackIDs))
+        guard !wanted.isEmpty else { return [:] }
+        return Dictionary(
+            uniqueKeysWithValues: library.tracks.lazy.filter { $0.artworkAvailable == true && wanted.contains($0.id) }
+                .map { ($0.id, $0) })
     }
 
     private func beginCreating() {
@@ -140,12 +157,29 @@ private struct PlaylistDetail: View {
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.libraryDisplay) private var display
+
     var body: some View {
         if let playlist = library.playlists.first(where: { $0.id == id }) {
             let songs = library.songs(in: [playlist])
             List {
                 if !songs.isEmpty {
-                    CollectionPlaybackControls(collection: playlist.name) { songs }
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 12) {
+                            if display.showsArtwork {
+                                let cover = songs.first { $0.artworkAvailable == true }
+                                CoverArt(
+                                    url: cover.flatMap { library.artworkURL(for: $0) }, placeholder: "music.note.list"
+                                )
+                                .frame(width: 64, height: 64)
+                            }
+                            Text(songCountLabel(songs.count))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        CollectionPlaybackControls(collection: playlist.name) { songs }
+                    }
+                    .listRowSeparator(.hidden)
                 }
                 NavigationLink {
                     PlaylistMembership(id: id)
@@ -163,6 +197,7 @@ private struct PlaylistDetail: View {
                     .onMove(perform: move)
                 }
             }
+            .listStyle(.plain)
             .navigationTitle(playlist.name)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -225,6 +260,8 @@ private struct PlaylistActions: View {
 private struct PlaylistMembership: View {
     let id: UUID
     @Environment(LibraryStore.self) private var library
+    @Environment(\.libraryDisplay) private var display
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
 
     var body: some View {
@@ -250,18 +287,25 @@ private struct PlaylistMembership: View {
                             HStack {
                                 VStack(alignment: .leading) {
                                     Text(track.title)
-                                    Text(track.artist).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(track.artist)
+                                        .font(
+                                            display.compactRows && !typeSize.isAccessibilitySize
+                                                ? .caption : .subheadline
+                                        )
+                                        .foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Image(systemName: included ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(included ? Color.accentColor : Color.secondary)
                             }
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityValue(included ? "Included" : "Not included")
                         .accessibilityHint(included ? "Removes from playlist" : "Adds to playlist")
                     }
+                    .listStyle(.plain)
                 }
             } else {
                 ContentUnavailableView("Playlist unavailable", systemImage: "music.note.list")

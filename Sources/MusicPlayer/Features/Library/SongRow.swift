@@ -23,49 +23,80 @@ struct SongRow: View {
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.libraryDisplay) private var display
+    @State private var showingInformation = false
     @State private var confirmingRemoval = false
     @State private var creatingPlaylist = false
     @State private var playlistName = ""
 
     private var isFavorite: Bool { library.favoriteIDs.contains(track.id) }
 
+    private var compact: Bool { display.compactRows && !typeSize.isAccessibilitySize }
+
     var body: some View {
         let current = playback.currentTrack?.id == track.id
+        let marker: String? =
+            if current {
+                playback.playbackRequested ? (playback.isPlaying ? "waveform" : "hourglass") : "pause.fill"
+            } else {
+                nil
+            }
+        let coverSize: CGFloat = compact ? 34 : 42
+        let rowHeight: CGFloat = compact ? 44 : 50
+        let duration = display.showsDuration ? timeString(track.duration) : nil
         HStack(spacing: 0) {
             Button(action: play) {
-                HStack(spacing: 12) {
-                    CoverArt(url: library.artworkURL(for: track))
-                        .frame(width: 46, height: 46)
-                        .overlay(alignment: .bottomTrailing) {
-                            if current {
-                                Image(systemName: "waveform")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.primary)
-                                    .padding(3)
-                                    .background(.background, in: Circle())
+                HStack(spacing: 10) {
+                    if display.showsArtwork {
+                        CoverArt(url: library.artworkURL(for: track))
+                            .frame(width: coverSize, height: coverSize)
+                            .overlay(alignment: .bottomTrailing) {
+                                if let marker {
+                                    Image(systemName: marker)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: 18, height: 18)
+                                        .background(.background, in: Circle())
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                    }
+                    VStack(alignment: .leading, spacing: compact ? 1 : 3) {
+                        HStack(spacing: 5) {
+                            Text(track.title)
+                                .fontWeight(current ? .semibold : .regular)
+                                .foregroundStyle(
+                                    current ? AnyShapeStyle(TintShapeStyle()) : AnyShapeStyle(Color.primary)
+                                )
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            if let marker, !display.showsArtwork {
+                                Image(systemName: marker)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tint)
                                     .accessibilityHidden(true)
                             }
                         }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title)
-                            .fontWeight(current ? .semibold : .regular)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                         Text(subtitle ?? track.artist)
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(compact ? .footnote : .subheadline)
+                            .foregroundStyle(.secondary)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        if let duration, typeSize.isAccessibilitySize {
+                            Text(duration).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer(minLength: 4)
-                    if !typeSize.isAccessibilitySize {
-                        Text(timeString(track.duration))
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    if let duration, !typeSize.isAccessibilitySize {
+                        Text(duration).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: rowHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(track.title), \(subtitle ?? track.artist)")
-            .accessibilityValue(current ? "Current song" : "")
+            .accessibilityValue(
+                [current ? "Current song" : nil, duration.map { "Duration \($0)" }]
+                    .compactMap { $0 }.joined(separator: ", "))
             Menu {
                 QueueActions { [track] }
                 Button {
@@ -97,6 +128,7 @@ struct SongRow: View {
                 } label: {
                     Label("Add to Playlist", systemImage: "music.note.list")
                 }
+                Button("Track Info", systemImage: "info.circle") { showingInformation = true }
                 Divider()
                 if let playlistID {
                     Button(role: .destructive) {
@@ -119,14 +151,18 @@ struct SongRow: View {
             }
             .accessibilityLabel("Actions for \(track.title)")
         }
-        .padding(.leading, 6)
-        .padding(.vertical, 4)
-        .background {
-            if current {
-                RoundedRectangle(cornerRadius: 12).fill(.tint.opacity(0.12))
+        .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 12))
+        .sheet(isPresented: $showingInformation) {
+            NavigationStack {
+                AudioInformationView(trackID: track.id)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingInformation = false }
+                        }
+                    }
             }
+            .presentationDragIndicator(.visible)
         }
-        .listRowInsets(EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 10))
         .confirmationDialog(
             "Remove “\(track.title)”?", isPresented: $confirmingRemoval,
             titleVisibility: .visible

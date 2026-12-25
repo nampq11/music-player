@@ -2,22 +2,18 @@ import AVKit
 import Foundation
 import PlayerCore
 import SwiftUI
+import UIKit
 
 struct NowPlayingView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(PlaybackService.self) private var playback
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var detail: Detail?
 
     private enum Detail: Hashable, Identifiable {
         case queue, information, lyrics
         var id: Self { self }
-    }
-
-    private var backdrop: Color {
-        contrast == .increased ? .black : Color(red: 0.11, green: 0.11, blue: 0.16)
     }
 
     var body: some View {
@@ -30,12 +26,9 @@ struct NowPlayingView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(backdrop.ignoresSafeArea())
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .navigationTitle("Now Playing")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(backdrop, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -45,15 +38,19 @@ struct NowPlayingView: View {
                     }
                     .accessibilityLabel("Close Now Playing")
                 }
-                if playback.currentTrack != nil {
+                if let track = playback.currentTrack {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button("Lyrics", systemImage: "quote.bubble") { detail = .lyrics }
-                            Button {
-                                detail = .information
-                            } label: {
-                                Label("Audio Information", systemImage: "waveform")
+                            let favorite = library.favoriteIDs.contains(track.id)
+                            Button(
+                                favorite ? "Remove from Favorites" : "Add to Favorites",
+                                systemImage: favorite ? "heart.slash" : "heart"
+                            ) {
+                                library.toggleFavorite(track.id)
                             }
+                            Button("Lyrics", systemImage: "quote.bubble") { detail = .lyrics }
+                            Button("Audio Information", systemImage: "info.circle") { detail = .information }
+                            SleepTimerMenu()
                         } label: {
                             Image(systemName: "ellipsis")
                         }
@@ -62,11 +59,7 @@ struct NowPlayingView: View {
                 }
             }
         }
-        .environment(\.colorScheme, .dark)
-        .tint(AppAccent.dark)
-        .presentationBackground(backdrop)
         .modifier(PlayerErrorAlert(enabled: detail == nil))
-        // The listening surface is dark; the native detail sheets follow the user's appearance.
         .sheet(item: $detail) { detail in
             NavigationStack {
                 Group {
@@ -88,75 +81,83 @@ struct NowPlayingView: View {
     }
 
     private func listeningView(for track: Track) -> some View {
-        GeometryReader { size in
+        GeometryReader { geometry in
+            let coverSide = min(400, max(0, geometry.size.width - 48), max(160, geometry.size.height * 0.54))
             ScrollView {
                 VStack(spacing: 20) {
                     CoverArt(url: library.artworkURL(for: track))
-                        .aspectRatio(1, contentMode: .fit)
-                        .frame(maxWidth: min(360, max(140, size.size.height * 0.48)))
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(track.title).font(.title.bold())
-                            Text(track.artist).font(.title3).foregroundStyle(.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                        Spacer(minLength: 0)
-                        let saved = library.favoriteIDs.contains(track.id)
-                        Button {
-                            library.toggleFavorite(track.id)
-                        } label: {
-                            Image(systemName: saved ? "heart.fill" : "heart")
-                                .font(.title3)
-                                .frame(width: 44, height: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(saved ? "Remove from Favorites" : "Add to Favorites")
-                    }
+                        .frame(width: coverSide, height: coverSide)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    trackHeader(track)
                     SeekControl().id(playback.queue.currentEntryID)
                     transport
                     tools
+                    if playback.sleepDeadline != nil {
+                        SleepTimerMenu()
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 44)
+                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
                 .frame(maxWidth: 520)
-                .frame(maxWidth: .infinity, minHeight: size.size.height)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
     }
 
+    private func trackHeader(_ track: Track) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: track.title).font(.title2.weight(.semibold))
+                Text(verbatim: track.artist).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button {
+                detail = .information
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 22))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Track information")
+        }
+    }
+
     private var transport: some View {
         HStack(spacing: 0) {
-            modeButton(
-                "Shuffle", icon: "shuffle", value: playback.queue.isShuffled ? "On" : "Off",
-                active: playback.queue.isShuffled, action: playback.toggleShuffle)
-            Spacer(minLength: 0)
             Button(action: playback.previous) {
-                Image(systemName: "backward.end.fill").font(.title2).frame(width: 44, height: 48)
+                Image(systemName: "backward.end.fill")
+                    .font(.title2).frame(width: 56, height: 56)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Previous song or restart")
             Spacer(minLength: 0)
             Button(action: playback.toggle) {
                 Image(systemName: playback.playbackRequested ? "pause.fill" : "play.fill")
                     .font(.title)
-                    .frame(width: 70, height: 70)
-                    .foregroundStyle(backdrop)
-                    .background(AppAccent.dark, in: Circle())
+                    .frame(width: 72, height: 72)
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .background(Color.primary, in: Circle())
             }
             .accessibilityLabel(playback.playbackRequested ? "Pause" : "Play")
             Spacer(minLength: 0)
             Button(action: playback.next) {
-                Image(systemName: "forward.end.fill").font(.title2).frame(width: 44, height: 48)
+                Image(systemName: "forward.end.fill")
+                    .font(.title2).frame(width: 56, height: 56)
+                    .contentShape(Rectangle())
             }
             .disabled(!playback.queue.hasNext)
             .accessibilityLabel("Next song")
-            Spacer(minLength: 0)
-            modeButton(
-                "Repeat", icon: playback.queue.repeatMode == .one ? "repeat.1" : "repeat",
-                value: repeatLabel, active: playback.queue.repeatMode != .off, action: playback.cycleRepeatMode)
         }
+        .frame(maxWidth: 340)
         .buttonStyle(.plain)
-        // These are symbol-only buttons. Keep their targets separate at accessibility text sizes.
+        // Keep symbol-only targets separate at accessibility text sizes.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
@@ -164,13 +165,20 @@ struct NowPlayingView: View {
         -> some View
     {
         Button(action: action) {
-            Image(systemName: icon)
-                .foregroundStyle(active ? backdrop : .secondary)
-                .frame(width: 44, height: 44)
-                .background(active ? AppAccent.dark : Color.clear, in: Circle())
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: icon)
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                    .frame(width: 44, height: 44)
+                    .background(active ? Color.primary.opacity(0.1) : Color.clear, in: Circle())
+            }
+            .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
         .accessibilityValue(value)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .frame(maxWidth: .infinity)
     }
 
     private var repeatLabel: String {
@@ -188,15 +196,21 @@ struct NowPlayingView: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: 4))
         let style = ListeningToolLabelStyle(largeText: typeSize.isAccessibilitySize)
         return layout {
+            modeButton(
+                "Shuffle", icon: "shuffle", value: playback.queue.isShuffled ? "On" : "Off",
+                active: playback.queue.isShuffled, action: playback.toggleShuffle)
+            modeButton(
+                "Repeat", icon: playback.queue.repeatMode == .one ? "repeat.1" : "repeat",
+                value: repeatLabel, active: playback.queue.repeatMode != .off, action: playback.cycleRepeatMode)
             style.label(
                 icon: RoutePicker().frame(width: 44, height: 44), title: Text("Output").accessibilityHidden(true)
             )
             .frame(maxWidth: .infinity)
-            SleepTimerMenu(title: "Timer").frame(maxWidth: .infinity)
             Button {
                 detail = .queue
             } label: {
                 Label("Queue", systemImage: "list.bullet")
+                    .contentShape(Rectangle())
             }
             .frame(maxWidth: .infinity)
         }
@@ -216,7 +230,7 @@ private struct ListeningToolLabelStyle: LabelStyle {
     func label<Icon: View, Title: View>(icon: Icon, title: Title) -> some View {
         let layout = largeText ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 2))
         return layout {
-            icon.font(.title3).frame(minWidth: 44, minHeight: 44)
+            icon.font(.system(size: 20)).frame(minWidth: 44, minHeight: 44)
             title.font(largeText ? .body : .caption)
         }
         .multilineTextAlignment(.center)
